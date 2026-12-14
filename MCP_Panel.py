@@ -281,11 +281,13 @@ ACTIONS = {
                         what="4 small examples through the container (the last one must report: no network).",
                         when="After building the image.", why="So code testing runs safely.",
                         cmd=lambda p: [PY, KNOW, "--docker-test"]),
-    "emb_test": dict(section="7", name="Test embedding models (quality + speed)", duration="several hours – run overnight", vpn=True,
-                     what="Builds small test databases (in _reports\\embedding_test) from 25 sample books with the current model, "
-                         "multilingual-e5-large and bge-m3, asks 120 Qwen-written questions in English and Serbian, with and without "
+    "emb_test": dict(section="7", name="Compare embedding models (optional)", duration="several hours – run overnight", vpn=True,
+                     confirm="OPTIONAL comparison only – the RAG database is already set to multilingual-e5-large. "
+                             "This runs for hours and the first model it tests is the OLD small one (MiniLM), just as a baseline. Continue?",
+                     what="Optional: compares the OLD small model (MiniLM, baseline), multilingual-e5-large (the one RAG_DB uses) "
+                         "and bge-m3 on 25 sample books in test databases (_reports\\embedding_test), asks 120 Qwen-written questions in English and Serbian, with and without "
                          "Qwen re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
-                     when="Before building a new, better RAG database.", why="Numbers instead of guessing which model is best for your books.",
+                     when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
                      cmd=lambda p: [PY, BENCH, "--dml"], file="_reports/embedding_benchmark.md"),
     "docker_build": dict(section="7", name="Build / rebuild Docker image", duration="3–15 min",
                          what="docker build -t knowledge-code docker_code (packages for code testing).",

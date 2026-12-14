@@ -38,8 +38,8 @@ REPORT = MCP / "_reports" / "embedding_benchmark.md"
 sys.path.insert(0, str(MCP))
 
 MODELS = {
-    "minilm":   {"MODEL_NAME": "Xenova/all-MiniLM-L6-v2", "RAG_DTYPE": "fp32", "opis": "current model (English, 384)"},
-    "e5-large": {"MODEL_NAME": "Xenova/multilingual-e5-large", "RAG_DTYPE": "q8", "opis": "multilingual, 1024, mean pooling"},
+    "minilm":   {"MODEL_NAME": "Xenova/all-MiniLM-L6-v2", "RAG_DTYPE": "fp32", "opis": "OLD model, comparison only (English, 384) – NOT used for RAG_DB"},
+    "e5-large": {"MODEL_NAME": "Xenova/multilingual-e5-large", "RAG_DTYPE": "q8", "opis": "multilingual, 1024 – THE model RAG_DB uses"},
     "bge-m3":   {"MODEL_NAME": "Xenova/bge-m3", "RAG_DTYPE": "q8", "opis": "multilingual, 1024 (CLS model, mean pooling here)"},
     "e5-base":  {"MODEL_NAME": "Xenova/multilingual-e5-base", "RAG_DTYPE": "q8", "opis": "multilingual, 768 (middle option)"},
 }
