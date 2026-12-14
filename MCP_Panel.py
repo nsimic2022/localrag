@@ -150,11 +150,12 @@ ACTIONS = {
                      when="After converting.", why="So Input_Books only contains what is still waiting.",
                      cmd=lambda p: [PY, BOOKS, "--move-done"]),
     # 2 – duplicates
-    "dup_find": dict(section="2", name="Find duplicates", duration="1–5 min", params=["domain"],
-                     what="Compares the content of all books in the domain and proposes which copy stays. Moves nothing.",
+    "dup_find": dict(section="2", name="Find duplicates", duration="1–5 min per domain, ~10–20 min for all", params=["domain_opt"],
+                     what="Compares the content of all books (all domains at once, or one domain) and proposes which copy stays. "
+                          "All domains also finds the same book saved in two domains. Moves nothing.",
                      when="After a larger batch of new books.",
                      why="Copies clutter search results and falsely boost “confirmed in N books”.",
-                     cmd=lambda p: [PY, BOOKS, "--duplicates", "--domain", _dom(p)],
+                     cmd=lambda p: [PY, BOOKS, "--duplicates"] + (["--domain", _dom(p)] if p.get("domain") else []),
                      file="_reports/duplicates_report.txt"),
     "dup_review": dict(section="2", name="Review duplicates side by side", duration="your time", ui="dup",
                        what="Every proposed pair next to each other (size, year, edition, beginning and middle of the text). "
