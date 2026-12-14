@@ -512,16 +512,18 @@ pre code{background:none;padding:0}.codeimg{margin:8px 0}.codeimg img{border-rad
 .nightMode .card,.night_mode .card{color:#e5e7eb;background:#1f2937}.nightMode pre,.nightMode code{background:#111827}"""
 
 
-def build_anki(domain: str) -> str:
+def build_anki(domain: str, cards_dir: Optional[Path] = None, out_dir: Optional[Path] = None,
+               deck_root: str = "Knowledge", secs: Optional[Dict[str, str]] = None, apkg_name: str = "") -> str:
+    """Anki package from card files (<id>.json with "cards"). Also used by destileria.py with its own folders."""
     try:
         import genanki
     except ImportError:
         return "❌ genanki is not installed: py -m pip install genanki"
-    cd = _cards_dir(domain)
+    cd = cards_dir or _cards_dir(domain)
     files = sorted(cd.glob("*.json")) if cd.exists() else []
     if not files:
         return f"❌ No cards for '{domain}' yet – first: python learn.py --cards {domain}"
-    secs = _section_of(domain)
+    secs = _section_of(domain) if secs is None else secs
     basic = genanki.Model(_stable_id("model", "basic"), "Knowledge – basic",
                           fields=[{"name": "Front"}, {"name": "Back"}, {"name": "Topic"}],
                           templates=[{"name": "Card", "qfmt": "<div class=topic>{{Topic}}</div>{{Front}}",
@@ -538,13 +540,14 @@ def build_anki(domain: str) -> str:
     decks: Dict[str, "genanki.Deck"] = {}
     n = 0
     _MEDIA.clear()
-    _MEDIA_DIR[:] = [K._domain_dir(domain) / "_export" / "anki_media"]
+    out = out_dir or (K._domain_dir(domain) / "_export")
+    _MEDIA_DIR[:] = [out / "anki_media"]
     for f in files:
         d = json.loads(f.read_text(encoding="utf-8"))
         tid = d.get("id", f.stem)
-        sec = secs.get(tid, "") or "Other"
-        name = f"Knowledge::{domain}::{sec}"
-        deck = decks.setdefault(name, genanki.Deck(_stable_id("deck", domain, sec), name))
+        sec = secs.get(tid, "") or d.get("section", "") or "Other"
+        name = f"{deck_root}::{domain}::{sec}"
+        deck = decks.setdefault(name, genanki.Deck(_stable_id("deck", deck_root, domain, sec), name))
         tags = [re.sub(r"\W+", "_", x).strip("_") for x in (domain, sec, tid)]
         for c in d.get("cards", []):
             topic = html.escape(d.get("topic", tid))
@@ -552,21 +555,20 @@ def build_anki(domain: str) -> str:
                 note = genanki.Note(model=cloze, fields=[_cloze_html(c["text"]), topic], tags=tags,
                                     guid=genanki.guid_for(domain, tid, "cloze", c["text"]))
             elif c["type"] == "code":
-                note = genanki.Note(model=code, fields=[_code_html(c["front"], "python"),
+                note = genanki.Note(model=code, fields=[_code_html(c["front"], c.get("lang", "python")),
                                                         _code_html(c["back"], "text", "output"), topic], tags=tags,
                                     guid=genanki.guid_for(domain, tid, "code", c["front"]))
             else:
                 note = genanki.Note(model=basic, fields=[_md_html(c["front"]), _md_html(c["back"]), topic], tags=tags,
-                                    guid=genanki.guid_for(domain, tid, "basic", c["front"]))
+                                    guid=genanki.guid_for(domain, tid, "basic", c.get("guid") or c["front"]))
             deck.add_note(note)
             n += 1
-    out = K._domain_dir(domain) / "_export"
     out.mkdir(parents=True, exist_ok=True)
-    apkg = out / f"{domain}_cards.apkg"
+    apkg = out / (apkg_name or f"{domain}_cards.apkg")
     pkg = genanki.Package(list(decks.values()))
     pkg.media_files = [str(p) for p in _MEDIA.values()]
     pkg.write_to_file(str(apkg))
-    return (f"🃏 Anki package: {n} cards in {len(decks)} decks (Knowledge::{domain}::<section>), "
+    return (f"🃏 Anki package: {n} cards in {len(decks)} decks ({deck_root}::{domain}::<section>), "
             f"{len(_MEDIA)} code pictures\n   📦 {apkg}\n"
             f"   Double-click the file (or Anki → File → Import). Importing again later updates the cards, "
             f"your review history is kept.")

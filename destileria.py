@@ -1,0 +1,919 @@
+#!/usr/bin/env python3
+"""
+destileria.py – DESTILERIA: distils ALL books of a domain into one knowledge base without repetition.
+
+Unlike the encyclopedia (topic map → best 40 passages per topic), Destileria reads EVERY part of EVERY book:
+
+  1 EXTRACT   every chunk of every book → Qwen lists the knowledge items in it (command, option, function,
+              concept, tip …), each with a question, a short answer and an example. Chunks that are (almost)
+              the same text as an already read chunk are skipped – books repeat each other a lot.
+  2 MERGE     the same item from many books → ONE item; new details/variants are merged in, newer books win,
+              every item counts how many books confirm it.
+  3 VERIFY    every example is really run in a throw-away Docker container (bash: Ubuntu with sample files,
+              python: the knowledge-code image) – the real output is stored.
+  4 DOCS      for every command: its own `--help` (in the container) is compared with the items – options no
+              book mentions are added, marked "from the documentation".
+  5 COVERAGE  every chunk has a status (extracted / duplicate / no knowledge); a random sample of read chunks is
+              checked again: "is everything from this text in the knowledge base?" – what was missed is added.
+  6 WRITE     sections + topics → clean pages (Documents\\_Destileria\\<domain>\\pages\\) + 000_Index.md
+  7 CARDS     one card per item (question → answer + example as a picture + real output) → Anki package
+
+  py destileria.py --run Linux            all steps; resumable – Ctrl+C any time, the next run continues
+  py destileria.py --status Linux
+  py destileria.py --step extract|merge|verify|docs|coverage|write|cards Linux     one step only
+  py destileria.py --build-image          Docker image for bash examples (destileria-bash)
+
+Everything is in Documents\\_Destileria\\<domain>\\ : items.json (the knowledge base), ledger.jsonl (status of every
+chunk), pages\\, _cards\\, Linux_destileria.apkg, review.md (what needs your decision), report.md.
+Settings (env): DISTILL_PARALLEL (8 Qwen calls at once), DISTILL_LANGUAGE (English), DISTILL_AUDIT_PCT (5),
+DISTILL_CHUNK_CHARS (3500), DISTILL_BASH_IMAGE (destileria-bash).
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import heapq
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import zlib
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import knowledge_mcp_server as K  # noqa: E402  (Qwen client, paths, book year/edition)
+
+MCP = Path(__file__).resolve().parent
+DOCS = K.DOCUMENTS
+PARALLEL = int(os.environ.get("DISTILL_PARALLEL", "8"))
+LANGUAGE = os.environ.get("DISTILL_LANGUAGE", "English")
+AUDIT_PCT = float(os.environ.get("DISTILL_AUDIT_PCT", "5"))
+CHUNK_CHARS = int(os.environ.get("DISTILL_CHUNK_CHARS", "3500"))
+BASH_IMAGE = os.environ.get("DISTILL_BASH_IMAGE", "destileria-bash")
+PY_IMAGE = K.CODE_DOCKER_IMAGE
+RUN_TIMEOUT = 15
+DUP_SHARE = 0.7            # chunk counts as a duplicate when 70 % of its fingerprint is in ONE already read chunk
+SKETCH = 64
+
+_lock = threading.RLock()
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def status_line(text: str) -> None:
+    w = 118
+    t = "   " + str(text).replace("\n", " ")
+    print("\r" + (t[:w - 1] + "…" if len(t) > w else t.ljust(w)), end="", file=sys.stderr, flush=True)
+
+
+def root(domain: str) -> Path:
+    return DOCS / "_Destileria" / domain
+
+
+def _atomic_write(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".part")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
+
+
+# ===================================================================
+#  State: items.json (knowledge base) + ledger.jsonl (every chunk)
+# ===================================================================
+
+class State:
+    def __init__(self, domain: str):
+        self.domain = domain
+        self.dir = root(domain)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.items_f = self.dir / "items.json"
+        self.ledger_f = self.dir / "ledger.jsonl"
+        self.items: Dict[str, dict] = {}
+        self.ledger: Dict[str, dict] = {}
+        if self.items_f.exists():
+            self.items = json.loads(self.items_f.read_text(encoding="utf-8"))
+        if self.ledger_f.exists():
+            for ln in self.ledger_f.read_text(encoding="utf-8").splitlines():
+                with contextlib.suppress(Exception):
+                    r = json.loads(ln)
+                    self.ledger[r["id"]] = r
+        self._dirty = 0
+
+    def mark(self, rec: dict) -> None:
+        with _lock:
+            self.ledger[rec["id"]] = rec
+            with self.ledger_f.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def save(self, force: bool = False) -> None:
+        with _lock:
+            self._dirty += 1
+            if force or self._dirty >= 20:
+                _atomic_write(self.items_f, json.dumps(self.items, ensure_ascii=False, indent=0))
+                self._dirty = 0
+
+
+# ===================================================================
+#  Books -> chunks
+# ===================================================================
+
+def books(domain: str) -> List[Path]:
+    fs = [p for p in (DOCS / domain).rglob("*.md") if not any(x.startswith("_") for x in p.relative_to(DOCS).parts)]
+    # newest first: the newest book's wording becomes the base, older books only add what is missing
+    return sorted(fs, key=lambda p: (-K.book_meta(str(p))["year"], -K.book_meta(str(p))["edition"], -p.stat().st_size))
+
+
+def chunks_of(p: Path) -> List[dict]:
+    t = p.read_text(encoding="utf-8", errors="replace")
+    t = re.sub(r"<!--.*?-->", "", t, flags=re.S)
+    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"(figure: \1)", t)
+    parts, cur, size, head = [], [], 0, ""
+    in_code = False
+    for ln in t.splitlines():
+        if ln.strip().startswith("```"):
+            in_code = not in_code
+        if not in_code and re.match(r"#{1,3} \S", ln):
+            if size > CHUNK_CHARS * 0.35:
+                parts.append((head, "\n".join(cur)))
+                cur, size = [], 0
+            head = ln.lstrip("# ").strip()[:120]
+        cur.append(ln)
+        size += len(ln) + 1
+        if size >= CHUNK_CHARS and not in_code:
+            parts.append((head, "\n".join(cur)))
+            cur, size = [], 0
+    if cur:
+        parts.append((head, "\n".join(cur)))
+    rel = str(p.relative_to(DOCS)).replace("\\", "/")
+    out = []
+    for i, (h, txt) in enumerate(parts):
+        if len(re.findall(r"\w+", txt)) < 40:
+            continue
+        out.append({"id": hashlib.sha1(f"{rel}#{i}".encode()).hexdigest()[:16], "book": rel, "n": i,
+                    "heading": h, "text": txt.strip()})
+    return out
+
+
+def sketch(text: str) -> List[int]:
+    words = re.findall(r"[a-z0-9_\-]{2,}", text.lower())
+    hs = {zlib.crc32(" ".join(words[i:i + 5]).encode()) for i in range(0, max(1, len(words) - 4))}
+    return heapq.nsmallest(SKETCH, hs)
+
+
+class DupIndex:
+    """Bottom-k fingerprints of every chunk already read → is a new chunk (almost) the same text?"""
+
+    def __init__(self):
+        self.inv: Dict[int, List[str]] = defaultdict(list)
+        self.size: Dict[str, int] = {}
+
+    def add(self, cid: str, sk: List[int]) -> None:
+        self.size[cid] = len(sk)
+        for h in sk:
+            self.inv[h].append(cid)
+
+    def dup_of(self, sk: List[int]) -> Optional[str]:
+        if len(sk) < 12:
+            return None
+        cnt: Counter = Counter()
+        for h in sk:
+            for c in self.inv.get(h, ()):
+                cnt[c] += 1
+        if not cnt:
+            return None
+        c, n = cnt.most_common(1)[0]
+        return c if n >= DUP_SHARE * len(sk) else None
+
+
+# ===================================================================
+#  1 EXTRACT
+# ===================================================================
+
+def _extract_system(domain: str) -> str:
+    return f"""You distil technical books about "{domain}" into atomic knowledge items for flash cards.
+From the TEXT list every piece of real, reusable knowledge it teaches:
+commands, their options, functions/methods, syntax, configuration settings, concepts, procedures, tips, warnings.
+
+Rules:
+- Only what the text really says. Do not add knowledge from elsewhere.
+- One fact per item. A command with 5 options = 1 item for the command + 1 item per option.
+- key (English, lower case, canonical, used to merge the same item from different books):
+    command: "ls"   option: "ls -l"  (short form if it exists, else "ls --long-name")   combined usage: "ls -ld"
+    python: "str.split", "list comprehension", "dataclasses.dataclass"   config: "sshd_config permitrootlogin"
+    concept: "concept: inode"   procedure: "how: create a swap file"   tip/warning: "tip: <few words>"
+- kind: command | option | function | syntax | config | concept | procedure | tip | warning
+- topic: short English topic name, e.g. "Listing files", "Permissions", "String methods".
+- question: a direct flash-card question ("How do you show details of a directory itself, not its contents?").
+- answer: short and exact, max 50 words, in {LANGUAGE}. Code and command names stay as they are.
+- example: the best concrete example from the text: {{"lang": "bash|python|sql|yaml|text|…", "code": "…"}};
+  use <placeholders> like <folder>, <file>, <user> for values the reader chooses. null if the text has none.
+- outdated: true if the text itself says this is old/deprecated (then say what replaces it in the answer).
+- Skip: stories, marketing, the book's own setup, exercises without the answer, tables of contents.
+Answer ONLY with JSON: {{"items": [{{"key": "…", "kind": "…", "topic": "…", "question": "…", "answer": "…",
+"example": {{"lang": "…", "code": "…"}}, "outdated": false}}], "no_knowledge": false}}
+If the text teaches nothing reusable: {{"items": [], "no_knowledge": true}}"""
+
+
+def norm_key(k: str) -> str:
+    k = re.sub(r"\s+", " ", str(k or "").strip().lower()).strip(" .:;,")
+    return k[:120]
+
+
+def _words(t: str) -> set:
+    return set(re.findall(r"[a-z0-9_\-]{3,}", (t or "").lower()))
+
+
+def add_item(st: State, it: dict, book: str, year: int, cid: str, origin: str = "books") -> Optional[str]:
+    key = norm_key(it.get("key"))
+    q, a = str(it.get("question") or "").strip(), str(it.get("answer") or "").strip()
+    if not key or not a:
+        return None
+    ex = it.get("example") if isinstance(it.get("example"), dict) else None
+    if ex and not str(ex.get("code") or "").strip():
+        ex = None
+    with _lock:
+        cur = st.items.get(key)
+        if cur is None:
+            st.items[key] = {
+                "key": key, "kind": str(it.get("kind") or "concept"), "topic": str(it.get("topic") or "General")[:80],
+                "question": q, "answer": a, "examples": [ex] if ex else [], "outdated": bool(it.get("outdated")),
+                "sources": [{"book": book, "year": year, "chunk": cid}], "variants": [], "origin": origin,
+                "merged": 0, "verify": [], "flags": [],
+            }
+            return key
+        if all(s["book"] != book for s in cur["sources"]):
+            cur["sources"].append({"book": book, "year": year, "chunk": cid})
+        elif len(cur["sources"]) < 400:
+            cur["sources"].append({"book": book, "year": year, "chunk": cid})
+        # different wording that may add something -> kept for the MERGE step (Qwen combines them)
+        if a and len(_words(a) - _words(cur["answer"]) - _words(" ".join(v["answer"] for v in cur["variants"]))) >= 3:
+            if len(cur["variants"]) < 12:
+                cur["variants"].append({"answer": a, "question": q, "year": year, "book": book})
+        if ex and len(cur["examples"]) < 6:
+            code = re.sub(r"\s+", " ", ex["code"]).strip()
+            if all(re.sub(r"\s+", " ", e["code"]).strip() != code for e in cur["examples"]):
+                cur["examples"].append(ex)
+        if it.get("outdated"):
+            cur["outdated"] = True
+        return key
+
+
+def step_extract(st: State) -> None:
+    domain = st.domain
+    bl = books(domain)
+    say(f"📚 {domain}: {len(bl)} books · newest first · {PARALLEL} Qwen calls at once")
+    dup = DupIndex()
+    todo: List[dict] = []
+    total, n_dup = 0, 0
+    already = sum(1 for r in st.ledger.values() if r["status"] != "error")
+    for bi, p in enumerate(bl, 1):
+        status_line(f"[{bi}/{len(bl)}] reading {p.name}")
+        meta = K.book_meta(str(p))
+        for c in chunks_of(p):
+            total += 1
+            sk = sketch(c["text"])
+            done = st.ledger.get(c["id"])
+            if done and done["status"] != "error":
+                if done["status"] in ("extracted", "no_knowledge"):
+                    dup.add(c["id"], sk)
+                continue
+            d = dup.dup_of(sk)
+            if d:
+                st.mark({"id": c["id"], "book": c["book"], "n": c["n"], "status": "duplicate", "dup_of": d})
+                n_dup += 1
+                continue
+            dup.add(c["id"], sk)            # counted as read now, so later copies of it are skipped
+            c["year"] = meta["year"]
+            todo.append(c)
+    print(file=sys.stderr)
+    say(f"   {total} chunks · done in earlier runs {already} · repeated text skipped now {n_dup} · to read now: {len(todo)}")
+    if not todo:
+        return
+    system = _extract_system(domain)
+    t0, n_ok, n_err, fails = time.time(), 0, 0, 0
+    stop = False
+
+    def work(c):
+        return c, K.llm_json(system, f"BOOK: {Path(c['book']).stem}\nSECTION: {c['heading']}\n\nTEXT:\n{c['text']}",
+                             max_tokens=6000)
+
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        futs = {}
+        it = iter(todo)
+
+        def submit_next():
+            with contextlib.suppress(StopIteration):
+                c = next(it)
+                futs[ex.submit(work, c)] = c
+        for _ in range(PARALLEL * 2):
+            submit_next()
+        while futs and not stop:
+            for f in as_completed(list(futs)):
+                c = futs.pop(f)
+                try:
+                    _, data = f.result()
+                    items = data.get("items", []) if isinstance(data, dict) else []
+                    keys = [k for k in (add_item(st, x, c["book"], c["year"], c["id"]) for x in items if isinstance(x, dict)) if k]
+                    st.mark({"id": c["id"], "book": c["book"], "n": c["n"],
+                             "status": "extracted" if keys else "no_knowledge", "items": keys})
+                    st.save()
+                    n_ok += 1
+                    fails = 0
+                except Exception as e:
+                    n_err += 1
+                    fails += 1
+                    st.mark({"id": c["id"], "book": c["book"], "n": c["n"], "status": "error", "error": str(e)[:200]})
+                    if fails >= 8:
+                        say(f"\n🛑 8 Qwen errors in a row ({e}) – VPN on? Stopping; the next run continues.")
+                        stop = True
+                done = n_ok + n_err
+                rate = done / max(time.time() - t0, 1)
+                status_line(f"[{done}/{len(todo)}] extract · {len(st.items)} items so far · {rate * 60:.0f} chunks/min · "
+                            f"~{(len(todo) - done) / max(rate, 1e-6) / 3600:.1f} h left · {Path(c['book']).stem[:40]}")
+                if stop:
+                    break
+                submit_next()
+                break
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ extract: {n_ok} chunks read, {n_err} errors (they are retried next run) · {len(st.items)} items")
+
+
+# ===================================================================
+#  2 MERGE – variants of the same item -> one exact answer
+# ===================================================================
+
+MERGE_SYSTEM = f"""You merge several descriptions of ONE knowledge item (from different books) into one flash card.
+Keep every real detail that any description adds (extra option meaning, limitation, variant), drop repetition.
+If descriptions disagree, the NEWER book (higher year) wins; if it is a real conflict, describe it in "conflict".
+Answer in {LANGUAGE}, max 70 words, exact and practical. Code/command names unchanged.
+Answer ONLY with JSON: {{"question": "…", "answer": "…", "outdated_note": "" , "conflict": ""}}"""
+
+
+def step_merge(st: State) -> None:
+    todo = [it for it in st.items.values() if it["variants"] and it.get("merged", 0) != len(it["variants"])]
+    say(f"🔗 merge: {len(todo)} items have new variants from other books")
+    if not todo:
+        return
+    t0 = time.time()
+
+    def work(it):
+        v = "\n".join(f"- ({x.get('year') or '?'}) {x['answer']}" for x in it["variants"])
+        newest = max([s.get("year") or 0 for s in it["sources"]] or [0])
+        return it, K.llm_json(MERGE_SYSTEM, f"ITEM: {it['key']}\nCURRENT ({newest or '?'}): Q: {it['question']}\nA: {it['answer']}\n"
+                                            f"OTHER BOOKS:\n{v}", max_tokens=1200)
+    done = 0
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        for f in as_completed([ex.submit(work, it) for it in todo]):
+            done += 1
+            with contextlib.suppress(Exception):
+                it, r = f.result()
+                with _lock:
+                    if r.get("answer"):
+                        it["answer"] = str(r["answer"]).strip()
+                    if r.get("question"):
+                        it["question"] = str(r["question"]).strip()
+                    if r.get("outdated_note"):
+                        it["outdated"] = True
+                        it["outdated_note"] = str(r["outdated_note"])[:300]
+                    if r.get("conflict"):
+                        it["conflict"] = str(r["conflict"])[:400]
+                        if "conflict" not in it["flags"]:
+                            it["flags"].append("conflict")
+                    it["merged"] = len(it["variants"])
+                st.save()
+            status_line(f"[{done}/{len(todo)}] merge · {done / max(time.time() - t0, 1) * 60:.0f}/min")
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ merged {done} items")
+
+
+# ===================================================================
+#  3 VERIFY – run the examples in throw-away containers
+# ===================================================================
+
+_PLACE = {"folder": "docs", "dir": "docs", "directory": "docs", "path": "docs", "file": "notes.txt", "filename": "notes.txt",
+          "file1": "file1.txt", "file2": "file2.txt", "source": "notes.txt", "src": "notes.txt", "destination": "copy.txt",
+          "dest": "copy.txt", "target": "copy.txt", "pattern": "ERROR", "text": "hello", "string": "hello",
+          "user": "root", "username": "root", "group": "root", "n": "5", "number": "5", "num": "5", "pid": "1",
+          "archive": "backup.tar.gz", "logfile": "logs/app.log", "log": "logs/app.log", "script": "script.sh",
+          "name": "demo", "newname": "renamed.txt", "word": "ERROR", "csv": "data.csv", "file.txt": "notes.txt"}
+_BASH_LANGS = {"bash", "sh", "shell", "console", "zsh", "terminal"}
+
+
+def _docker_ok() -> bool:
+    with contextlib.suppress(Exception):
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=15).returncode == 0
+    return False
+
+
+def _image_ok(img: str) -> bool:
+    with contextlib.suppress(Exception):
+        return subprocess.run(["docker", "image", "inspect", img], capture_output=True, timeout=15).returncode == 0
+    return False
+
+
+def _fill_placeholders(code: str) -> Tuple[Optional[str], List[str]]:
+    unknown = []
+
+    def sub(m):
+        k = m.group(1).strip().lower().replace(" ", "_").replace("-", "_")
+        if k in _PLACE:
+            return _PLACE[k]
+        unknown.append(m.group(0))
+        return m.group(0)
+    out = re.sub(r"<([A-Za-z][\w .\-]{0,24})>", sub, code)
+    return (None if unknown else out), unknown
+
+
+def run_bash(code: str) -> Tuple[str, str]:
+    code = "\n".join(l[2:] if l.startswith("$ ") else l for l in code.splitlines() if not re.match(r"^\s*#\s*output", l, re.I))
+    if re.search(r"\b(curl|wget|ssh|scp|ping|apt(-get)?\s+install|yum|dnf|pip install|git clone|nc |telnet)\b", code):
+        return "skipped", "needs the network (the container has none)"
+    if re.search(r"\b(systemctl|journalctl|reboot|shutdown|mount|fdisk|mkfs|modprobe|iptables|ufw|crontab -e|vi |vim |nano |less |more |top$|htop)\b", code):
+        return "skipped", "needs a full system / interactive terminal"
+    filled, unknown = _fill_placeholders(code)
+    if filled is None:
+        return "skipped", "placeholders without a sample value: " + ", ".join(sorted(set(unknown)))[:120]
+    name = f"destileria-{uuid.uuid4().hex[:10]}"
+    cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--memory", "512m", "--cpus", "1",
+           "--pids-limit", "128", BASH_IMAGE, "bash", "-c",
+           f"/opt/fixture.sh >/dev/null 2>&1; cd /work; timeout {RUN_TIMEOUT} bash -s"]
+    try:
+        r = subprocess.run(cmd, input=filled, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=RUN_TIMEOUT + 30)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(Exception):
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+        return "error", "time limit"
+    out = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+    if r.returncode == 125:
+        return "skipped", "docker: " + r.stderr.strip()[-150:]
+    if r.returncode == 127 or "command not found" in r.stderr:
+        return "skipped", "tool not installed in the container: " + r.stderr.strip()[-120:]
+    if r.returncode == 124:
+        return "error", "time limit"
+    if r.returncode == 0:
+        return "ok", out[:1500]
+    return "error", out[-400:] or f"exit code {r.returncode}"
+
+
+def run_python(code: str) -> Tuple[str, str]:
+    if re.search(r"^\s*>>> ", code, re.M):
+        code = "\n".join(l[4:] for l in code.splitlines() if l.startswith((">>> ", "... ")))
+    if re.search(r"\binput\s*\(|requests\.|urllib\.request|socket\.|tkinter|flask|django", code):
+        return "skipped", "input / network / GUI / server"
+    name = f"destileria-{uuid.uuid4().hex[:10]}"
+    cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--read-only",
+           "--tmpfs", "/tmp:rw,exec,size=256m", "--memory", "1g", "--cpus", "1", "--pids-limit", "128",
+           "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "-w", "/tmp",
+           PY_IMAGE, "timeout", str(RUN_TIMEOUT), "python", "-X", "utf8", "-"]
+    try:
+        r = subprocess.run(cmd, input=code, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=RUN_TIMEOUT + 30)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(Exception):
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+        return "error", "time limit"
+    if r.returncode == 125:
+        return "skipped", "docker: " + r.stderr.strip()[-150:]
+    if r.returncode == 0:
+        return "ok", r.stdout.strip()[:1500]
+    m = re.search(r"ModuleNotFoundError: No module named '([\w.]+)'", r.stderr)
+    if m:
+        return "skipped", f"missing package: {m.group(1)}"
+    err = [l for l in r.stderr.strip().splitlines() if l.strip()]
+    return "error", (err[-1] if err else f"exit code {r.returncode}")[:300]
+
+
+def step_verify(st: State) -> None:
+    if not _docker_ok():
+        say("⚠ verify: Docker is not running – examples are not checked now (run again later).")
+        return
+    have_bash, have_py = _image_ok(BASH_IMAGE), _image_ok(PY_IMAGE)
+    if not have_bash:
+        say(f"⚠ verify: image {BASH_IMAGE} missing – bash examples skipped (py destileria.py --build-image)")
+    todo = []
+    for it in st.items.values():
+        for i, ex in enumerate(it["examples"][:3]):
+            h = hashlib.sha1((ex.get("lang", "") + ex["code"]).encode()).hexdigest()[:12]
+            if any(v.get("h") == h for v in it["verify"]):
+                continue
+            lang = (ex.get("lang") or "").lower()
+            if (lang in _BASH_LANGS and have_bash) or (lang in ("python", "py", "python3") and have_py):
+                todo.append((it, ex, h, lang))
+    say(f"🧪 verify: {len(todo)} examples to run in containers")
+    t0, done = time.time(), Counter()
+
+    def work(job):
+        it, ex, h, lang = job
+        return job, (run_bash(ex["code"]) if lang in _BASH_LANGS else run_python(ex["code"]))
+    with ThreadPoolExecutor(min(4, PARALLEL)) as pool:
+        for n, f in enumerate(as_completed([pool.submit(work, j) for j in todo]), 1):
+            with contextlib.suppress(Exception):
+                (it, ex, h, lang), (stt, out) = f.result()
+                with _lock:
+                    it["verify"].append({"h": h, "code": ex["code"], "lang": lang, "status": stt, "output": out})
+                    done[stt] += 1
+                st.save()
+            status_line(f"[{n}/{len(todo)}] verify · ok {done['ok']} · error {done['error']} · skipped {done['skipped']} · "
+                        f"{n / max(time.time() - t0, 1) * 60:.0f}/min")
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ verify: ok {done['ok']} · error {done['error']} · not runnable here {done['skipped']}")
+
+
+# ===================================================================
+#  4 DOCS – compare with the command's own --help
+# ===================================================================
+
+DOCS_SYSTEM = f"""You get the --help text of a Linux command and options that NO book in the collection explains.
+Pick the options that are useful in practice (max 10) and write one flash-card item for each, from the help text only.
+Answer in {LANGUAGE}. Answer ONLY with JSON: {{"items": [{{"key": "cmd -x", "kind": "option", "topic": "…",
+"question": "…", "answer": "…", "example": {{"lang": "bash", "code": "…"}}}}]}}"""
+
+
+def _help_options(help_text: str) -> List[str]:
+    opts = []
+    for ln in help_text.splitlines():
+        m = re.match(r"^\s{1,10}(-[A-Za-z0-9])?(?:,\s*)?(--[A-Za-z][\w-]*)?", ln)
+        if m and (m.group(1) or m.group(2)):
+            opts.append(m.group(1) or m.group(2))
+    return list(dict.fromkeys(opts))
+
+
+def step_docs(st: State) -> None:
+    if not (_docker_ok() and _image_ok(BASH_IMAGE)):
+        say("⚠ docs: needs Docker + the destileria-bash image – skipped for now")
+        return
+    books_per_cmd: Dict[str, set] = defaultdict(set)
+    for it in st.items.values():
+        if it["origin"] != "books":
+            continue
+        m = re.match(r"^([a-z][\w.+-]{0,30})(?:\s|$)", it["key"])
+        if m and it["kind"] in ("command", "option"):
+            for s in it["sources"]:
+                books_per_cmd[m.group(1)].add(s["book"])
+    cmds = sorted(c for c, b in books_per_cmd.items() if len(b) >= 2)
+    done_f = st.dir / "docs_done.json"
+    done = set(json.loads(done_f.read_text(encoding="utf-8"))) if done_f.exists() else set()
+    cmds = [c for c in cmds if c not in done]
+    say(f"📖 docs: {len(cmds)} commands to compare with their own --help")
+    added = 0
+    for n, c in enumerate(cmds, 1):
+        status_line(f"[{n}/{len(cmds)}] {c} --help")
+        try:
+            r = subprocess.run(["docker", "run", "--rm", "--network", "none", BASH_IMAGE, "bash", "-c",
+                                f"{c} --help 2>&1 | head -250"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=40)
+            help_text = r.stdout
+            known = {it["key"].split(" ", 1)[1].split()[0] for it in st.items.values()
+                     if it["key"].startswith(c + " ") and len(it["key"].split()) > 1}
+            missing = [o for o in _help_options(help_text) if o not in known and o not in ("--help", "--version")]
+            if missing and len(help_text) > 200:
+                data = K.llm_json(DOCS_SYSTEM, f"COMMAND: {c}\nOPTIONS NO BOOK EXPLAINS: {' '.join(missing[:60])}\n\n--help:\n{help_text[:9000]}",
+                                  max_tokens=4000)
+                for x in data.get("items", []) if isinstance(data, dict) else []:
+                    if isinstance(x, dict) and norm_key(x.get("key")) not in st.items:
+                        if add_item(st, x, f"{c} --help", datetime.now().year, "docs", origin="docs"):
+                            added += 1
+        except Exception as e:
+            K._log(f"destileria docs {c}: {e}")
+            continue
+        done.add(c)
+        _atomic_write(done_f, json.dumps(sorted(done)))
+        st.save()
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ docs: {added} options added from the documentation (marked “from the documentation”)")
+
+
+# ===================================================================
+#  5 COVERAGE – ledger + random audit
+# ===================================================================
+
+AUDIT_SYSTEM = f"""You check a knowledge base for completeness. You get a TEXT from a book and the KEYS of knowledge items
+already in the base. List ONLY real, reusable knowledge from the TEXT that is NOT covered by those items
+(same format as the base). If everything is covered, return an empty list.
+Answer ONLY with JSON: {{"items": [{{"key": "…", "kind": "…", "topic": "…", "question": "…", "answer": "… ({LANGUAGE})",
+"example": {{"lang": "…", "code": "…"}}}}]}}"""
+
+
+def step_coverage(st: State) -> dict:
+    stats = Counter(r["status"] for r in st.ledger.values())
+    extracted = [r for r in st.ledger.values() if r["status"] == "extracted" and not r.get("audited")]
+    by_id = {}
+    k = max(20, int(len(extracted) * AUDIT_PCT / 100)) if extracted else 0
+    sample = random.Random(7).sample(extracted, min(k, len(extracted), 300))
+    if sample:
+        need_books = {r["book"] for r in sample}
+        for b in need_books:
+            p = DOCS / b
+            if p.exists():
+                for c in chunks_of(p):
+                    by_id[c["id"]] = c
+    say(f"🔍 coverage: {len(st.ledger)} chunks with a status · audit of {len(sample)} random read chunks")
+    keys_index = defaultdict(set)
+    for key in st.items:
+        for w in _words(key):
+            keys_index[w].add(key)
+
+    def work(r):
+        c = by_id.get(r["id"])
+        if not c:
+            return r, None
+        near = Counter()
+        for w in _words(c["text"]):
+            for key in keys_index.get(w, ()):
+                near[key] += 1
+        keys = list(dict.fromkeys(list(r.get("items", [])) + [x for x, _ in near.most_common(120)]))
+        return r, K.llm_json(AUDIT_SYSTEM, f"KEYS ALREADY IN THE BASE:\n{', '.join(keys[:200])}\n\nTEXT:\n{c['text']}", max_tokens=4000)
+    missed_chunks, added = 0, 0
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        for n, f in enumerate(as_completed([ex.submit(work, r) for r in sample]), 1):
+            with contextlib.suppress(Exception):
+                r, data = f.result()
+                if data is None:
+                    continue
+                new = [x for x in (data.get("items", []) if isinstance(data, dict) else []) if isinstance(x, dict)]
+                fresh = 0
+                meta_year = K.book_meta(str(DOCS / r["book"]))["year"]
+                for x in new:
+                    if norm_key(x.get("key")) not in st.items and add_item(st, x, r["book"], meta_year, r["id"]):
+                        fresh += 1
+                added += fresh
+                missed_chunks += fresh > 0
+                r2 = dict(r, audited=True, audit_missing=fresh)
+                st.mark(r2)
+                st.save()
+            status_line(f"[{n}/{len(sample)}] audit · missing found in {missed_chunks} chunks · {added} items added")
+    print(file=sys.stderr)
+    st.save(True)
+    audited = [r for r in st.ledger.values() if r.get("audited")]
+    full = sum(1 for r in audited if not r.get("audit_missing"))
+    cov = {"chunks": len(st.ledger), "extracted": stats["extracted"], "duplicate": stats["duplicate"],
+           "no_knowledge": stats["no_knowledge"], "error": stats["error"], "audited": len(audited),
+           "audit_complete_pct": round(100 * full / len(audited), 1) if audited else None, "added_by_audit": added}
+    _atomic_write(st.dir / "coverage.json", json.dumps(cov, indent=1))
+    say(f"   ✅ coverage: {cov['extracted']} read · {cov['duplicate']} duplicates · {cov['no_knowledge']} without knowledge · "
+        f"{cov['error']} errors · audit: {cov['audit_complete_pct']}% of checked chunks fully covered ({added} items added)")
+    return cov
+
+
+# ===================================================================
+#  6 WRITE – sections, topics, pages
+# ===================================================================
+
+ORG_SYSTEM = """You organise topic names of a knowledge base into a clean structure.
+Map every given topic name to a canonical topic (merge synonyms, e.g. "File listing" and "Listing files") and put each
+canonical topic into a section (8–25 sections for the whole domain, e.g. "Files and directories", "Permissions").
+Reuse the EXISTING canonical topics and sections when they fit.
+Answer ONLY with JSON: {"map": {"<given topic>": ["<section>", "<canonical topic>"]}}"""
+
+_KIND_ORDER = {"command": 0, "option": 1, "syntax": 2, "function": 3, "config": 4, "procedure": 5, "concept": 6, "tip": 7, "warning": 8}
+
+
+def organise(st: State) -> Dict[str, Tuple[str, str]]:
+    f = st.dir / "topics.json"
+    mp: Dict[str, List[str]] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    cnt = Counter(it["topic"] for it in st.items.values())
+    todo = [t for t, _ in cnt.most_common() if t not in mp]
+    for i in range(0, len(todo), 250):
+        part = todo[i:i + 250]
+        existing = sorted({tuple(v) for v in mp.values()})[:400]
+        try:
+            data = K.llm_json(ORG_SYSTEM, "EXISTING (section → topic):\n" + "\n".join(f"{a} → {b}" for a, b in existing)
+                              + "\n\nTOPICS TO MAP:\n" + "\n".join(part), max_tokens=8000)
+            for k, v in (data.get("map", {}) if isinstance(data, dict) else {}).items():
+                if isinstance(v, list) and len(v) == 2:
+                    mp[k] = [str(v[0])[:60], str(v[1])[:80]]
+        except Exception as e:
+            K._log(f"destileria organise: {e}")
+        for t in part:
+            mp.setdefault(t, ["Other", t])
+        _atomic_write(f, json.dumps(mp, ensure_ascii=False, indent=1))
+    return {k: tuple(v) for k, v in mp.items()}
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:60] or "topic"
+
+
+def _best_run(it: dict) -> Optional[dict]:
+    ok = [v for v in it["verify"] if v["status"] == "ok"]
+    return ok[0] if ok else None
+
+
+def step_write(st: State) -> Dict[str, Tuple[str, str]]:
+    mp = organise(st)
+    pages = st.dir / "pages"
+    if pages.exists():
+        for old in pages.glob("*.md"):
+            old.unlink()
+    pages.mkdir(parents=True, exist_ok=True)
+    tree: Dict[str, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
+    for it in st.items.values():
+        sec, top = mp.get(it["topic"], ("Other", it["topic"]))
+        tree[sec][top].append(it)
+    index = [f"# {st.domain} – Destileria", "",
+             f"_{len(st.items)} knowledge items from {len(books(st.domain))} books · {datetime.now():%Y-%m-%d}_", ""]
+    n = 0
+    for sec in sorted(tree):
+        index += [f"## {sec}", ""]
+        for top in sorted(tree[sec]):
+            n += 1
+            its = sorted(tree[sec][top], key=lambda x: (_KIND_ORDER.get(x["kind"], 9), x["key"]))
+            fn = f"{n:03d}_{_slug(top)}.md"
+            L = [f"# {top}", "", f"_{sec} · {len(its)} items_", ""]
+            for it in its:
+                books_n = len({s["book"] for s in it["sources"]})
+                badge = []
+                if it["origin"] == "docs":
+                    badge.append("from the documentation")
+                else:
+                    badge.append(f"{books_n} book{'s' if books_n != 1 else ''}")
+                if it.get("outdated"):
+                    badge.append("⚠ outdated")
+                run = _best_run(it)
+                if run:
+                    badge.append("✅ example ran")
+                L += [f"### `{it['key']}`", "", f"**{it['question']}**", "", it["answer"], ""]
+                if it.get("outdated_note"):
+                    L += [f"> ⚠ {it['outdated_note']}", ""]
+                for ex in it["examples"][:2]:
+                    L += [f"```{ex.get('lang') or ''}", ex["code"].rstrip(), "```", ""]
+                if run and run["output"].strip():
+                    L += ["Output:", "", "```text", "\n".join(run["output"].splitlines()[:15]), "```", ""]
+                L += [f"<sub>{' · '.join(badge)}</sub>", ""]
+            _atomic_write(pages / fn, "\n".join(L))
+            index.append(f"- [{top}](pages/{fn}) – {len(its)}")
+        index.append("")
+    _atomic_write(st.dir / "000_Index.md", "\n".join(index))
+    review(st)
+    say(f"   ✅ write: {n} topic pages in {len(tree)} sections → {st.dir / '000_Index.md'}")
+    return mp
+
+
+def review(st: State) -> None:
+    conf = [it for it in st.items.values() if "conflict" in it["flags"]]
+    err = [it for it in st.items.values() if it["verify"] and all(v["status"] == "error" for v in it["verify"])]
+    single = [it for it in st.items.values() if it["origin"] == "books" and len({s["book"] for s in it["sources"]}) == 1]
+    L = [f"# {st.domain} – needs your decision", "",
+         f"- Books disagree: **{len(conf)}**", f"- Example does not run: **{len(err)}**",
+         f"- From one book only (kept, just less confirmed): {len(single)}", "", "## Books disagree", ""]
+    L += [f"- `{it['key']}` – {it.get('conflict', '')}" for it in conf[:500]]
+    L += ["", "## Example does not run", ""]
+    for it in err[:500]:
+        v = it["verify"][-1]
+        L += [f"- `{it['key']}` – {v['output'][:200]!r}"]
+    _atomic_write(st.dir / "review.md", "\n".join(L))
+
+
+# ===================================================================
+#  7 CARDS
+# ===================================================================
+
+def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> str:
+    import learn
+    mp = mp or {k: tuple(v) for k, v in (json.loads((st.dir / "topics.json").read_text(encoding="utf-8"))
+                                          if (st.dir / "topics.json").exists() else {}).items()}
+    cd = st.dir / "_cards"
+    if cd.exists():
+        shutil.rmtree(cd)
+    cd.mkdir(parents=True)
+    per: Dict[str, dict] = {}
+    for it in st.items.values():
+        sec, top = mp.get(it["topic"], ("Other", it["topic"]))
+        d = per.setdefault(top, {"id": _slug(top), "topic": top, "section": sec, "cards": []})
+        back = it["answer"]
+        if it.get("outdated_note"):
+            back += f"\n\n⚠ {it['outdated_note']}"
+        ex = it["examples"][0] if it["examples"] else None
+        if ex:
+            back += f"\n\n```{ex.get('lang') or ''}\n{ex['code'].rstrip()}\n```"
+        run = _best_run(it)
+        if run and run["output"].strip() and len(run["output"]) < 700:
+            back += "\n\n```text\n" + "\n".join(run["output"].splitlines()[:12]) + "\n```"
+        d["cards"].append({"type": "basic", "front": it["question"], "back": back, "guid": it["key"]})
+        if run and run["output"].strip() and len(run["code"].splitlines()) <= 12 and len(run["output"]) < 500:
+            d["cards"].append({"type": "code", "front": run["code"], "back": run["output"],
+                               "lang": "bash" if run["lang"] in _BASH_LANGS else "python"})
+    for d in per.values():
+        _atomic_write(cd / f"{d['id']}.json", json.dumps(d, ensure_ascii=False, indent=1))
+    return learn.build_anki(st.domain, cards_dir=cd, out_dir=st.dir, deck_root="Destileria", secs={},
+                            apkg_name=f"{st.domain}_destileria.apkg")
+
+
+# ===================================================================
+#  status, image, CLI
+# ===================================================================
+
+def status(domain: str) -> str:
+    st = State(domain)
+    if not st.ledger:
+        return f"🍶 {domain}: Destileria has not started yet – py destileria.py --run {domain}"
+    c = Counter(r["status"] for r in st.ledger.values())
+    total = sum(len(chunks_of(p)) for p in books(domain))
+    its = st.items.values()
+    ver = Counter(v["status"] for it in its for v in it["verify"])
+    cov = json.loads((st.dir / "coverage.json").read_text(encoding="utf-8")) if (st.dir / "coverage.json").exists() else {}
+    return (f"🍶 {domain}: {len(st.ledger)}/{total} chunks have a status ({100 * len(st.ledger) / max(total, 1):.0f}%) · "
+            f"read {c['extracted']} · duplicates {c['duplicate']} · no knowledge {c['no_knowledge']} · errors {c['error']}\n"
+            f"   items: {len(st.items)} · from documentation {sum(1 for i in its if i['origin'] == 'docs')} · "
+            f"examples ran ok {ver['ok']} / error {ver['error']} / not runnable {ver['skipped']}\n"
+            f"   audit: {cov.get('audit_complete_pct', '–')}% of checked chunks fully covered · "
+            f"Anki: {'✅' if (st.dir / f'{domain}_destileria.apkg').exists() else 'not built yet'} · folder {st.dir}")
+
+
+def build_image() -> str:
+    df = MCP / "docker_code" / "Dockerfile.bash"
+    if not df.exists():
+        return f"❌ {df} is missing"
+    r = subprocess.run(["docker", "build", "-t", BASH_IMAGE, "-f", str(df), str(df.parent)])
+    return "✅ image destileria-bash built" if r.returncode == 0 else "❌ docker build failed (see above)"
+
+
+STEPS = ["extract", "merge", "verify", "docs", "coverage", "write", "cards"]
+
+
+def run(domain: str, only: str = "") -> None:
+    if not (DOCS / domain).exists():
+        raise SystemExit(f"❌ No domain '{domain}' in {DOCS}")
+    st = State(domain)
+    say(f"🍶 Destileria · {domain} · {datetime.now():%Y-%m-%d %H:%M} · Qwen {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
+    try:
+        _run_steps(st, domain, only)
+    finally:
+        st.save(True)                      # nothing read is lost on Ctrl+C / Stop
+    say("\n" + status(domain))
+
+
+def _run_steps(st: State, domain: str, only: str) -> None:
+    mp = None
+    for s in STEPS:
+        if only and s != only:
+            continue
+        say(f"\n===== {STEPS.index(s) + 1}/{len(STEPS)} {s.upper()} =====")
+        if s == "extract":
+            step_extract(st)
+        elif s == "merge":
+            step_merge(st)
+        elif s == "verify":
+            step_verify(st)
+        elif s == "docs":
+            step_docs(st)
+            step_merge(st)
+            step_verify(st)
+        elif s == "coverage":
+            step_coverage(st)
+            step_merge(st)
+        elif s == "write":
+            mp = step_write(st)
+        elif s == "cards":
+            say("   " + step_cards(st, mp))
+
+
+def main(args: List[str]) -> None:
+    def val(flag: str) -> str:
+        i = args.index(flag)
+        if i + 1 >= len(args) or args[i + 1].startswith("--"):
+            raise SystemExit(f"❌ {flag} needs a value")
+        return args[i + 1]
+    try:
+        if "--build-image" in args:
+            say(build_image())
+        elif "--status" in args:
+            say(status(val("--status")))
+        elif "--step" in args:
+            i = args.index("--step")
+            step, domain = args[i + 1], args[i + 2]
+            if step not in STEPS:
+                raise SystemExit(f"❌ step must be one of {STEPS}")
+            run(domain, step)
+        elif "--run" in args:
+            run(val("--run"))
+        else:
+            say(__doc__)
+    except KeyboardInterrupt:
+        say("\n🛑 Stopped – everything done so far is saved; the next run continues.")
+    except SystemExit:
+        raise
+    except Exception as e:
+        say(f"❌ {type(e).__name__}: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -460,7 +460,7 @@ JAN_MODEL=qwen3.6-35b-a3b
 Each search takes a few seconds longer; without VPN the original order is kept. In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
 
 ### 14.2 Embedding benchmark
-Panel step 7 → **Test embedding models** (or `py embedding_benchmark.py`). Builds small test databases in `_reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `_reports\embedding_benchmark.md`.
+Panel step 8 → **Compare embedding models (optional)** (or `py embedding_benchmark.py`). Builds small test databases in `_reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `_reports\embedding_benchmark.md`.
 
 ---
 
@@ -523,3 +523,38 @@ Pictures are rebuilt only when the code changes (`_export\anki_media\`).
 **Anki:** double-click `Python_cards.apkg` (or Anki → File → Import). Decks `Knowledge::Python::<section>`, tags domain /
 section / topic. Importing a newer package later **updates** the cards and keeps your review history. Anki on the phone:
 sync through AnkiWeb.
+
+---
+
+## 18. Destileria – distil ALL knowledge of a domain, without repetition
+
+The encyclopedia (chapter 10) writes pages from the best passages per topic. **Destileria** goes further: it reads
+**every part of every book** of a domain, keeps every piece of knowledge **once**, merges what other books add,
+checks the examples by running them and measures how complete the result is. The goal: clear, exact, checked
+knowledge for learning (Anki) – instead of hundreds of books that repeat each other.
+
+```powershell
+py destileria.py --build-image          # once: Docker image for bash/Linux examples (destileria-bash)
+py destileria.py --run Linux            # all steps; Ctrl+C any time – the next run continues
+py destileria.py --status Linux
+py destileria.py --step cards Linux     # one step only (extract|merge|verify|docs|coverage|write|cards)
+```
+Panel: step 7. It does **not** need the RAG database, so it can run from PowerShell while the database is being
+built (the panel runs one job at a time).
+
+| Step | What happens |
+|---|---|
+| 1 Extract | Books newest first. Every chunk (~3,500 characters) → Qwen lists its knowledge items: command, option, function, syntax, setting, concept, procedure, tip, warning – each with a key (`ls -d`), a question, a short answer and an example. A chunk that is ≥70 % the same text as one already read is skipped (status *duplicate*). |
+| 2 Merge | The same key from many books = one item. Different wording that adds something is merged by Qwen; newer books win; disagreements are flagged. Every item counts its books. |
+| 3 Verify | Every example runs in a fresh container with no network: bash in `destileria-bash` (Ubuntu + sample files: `docs/`, `notes.txt`, `logs/app.log`, `data.csv` …; `<folder>`, `<file>` … are replaced by them), Python in `knowledge-code`. The real output is stored. Examples that need the network, systemd, an editor or unknown values are marked *not runnable here*. |
+| 4 Docs | Every command found in ≥ 2 books: its own `--help` (in the container) is compared with the items; useful options no book mentions are added, marked *from the documentation*. |
+| 5 Coverage | Every chunk has a status (*extracted*, *duplicate*, *no knowledge*, *error*). A random 5 % of the read chunks is checked again: "is everything from this text in the base?" – missing items are added; the result is a percentage. |
+| 6 Write | Topics are grouped into sections → `pages\NNN_topic.md` + `000_Index.md`; every item shows its books, ✅ when the example ran, ⚠ when outdated. `review.md` lists what needs your decision (books disagree, example does not run). |
+| 7 Cards | One card per item (question → answer + example as a picture + real output) and a "what does this print?" card for short verified examples → `Linux_destileria.apkg` (decks `Destileria::Linux::<section>`). Re-importing updates cards and keeps your review history. |
+
+Files: `Documents\_Destileria\<domain>\` – `items.json` (the knowledge base), `ledger.jsonl` (status of every chunk),
+`coverage.json`, `pages\`, `review.md`, `_cards\`, `<domain>_destileria.apkg`.
+Settings: `DISTILL_PARALLEL` (8 Qwen calls at once), `DISTILL_LANGUAGE` (English), `DISTILL_AUDIT_PCT` (5),
+`DISTILL_CHUNK_CHARS` (3500).
+When the result is checked and good, the `.md` books and the RAG database can go to an archive (ZIP) – keep the archive,
+so a future, better run can start again from it.

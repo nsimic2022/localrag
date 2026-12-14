@@ -13,6 +13,7 @@ New computer: `powershell -ExecutionPolicy Bypass -File .\install.ps1`
 | `knowledge_mcp_server.py` | Knowledge: one merged page per topic from all books + code tests | ✅ |
 | `build_rag_db.py` | Builds the RAG database from scratch (resumable) | ✅ |
 | `embedding_benchmark.py`, `rerank_qwen.py` | Embedding model benchmark, optional Qwen reranker | ✅ |
+| `destileria.py` | Destileria: distils ALL knowledge of a domain (every chunk, no repetition, examples run in Docker, coverage) → pages + Anki |
 | `learn.py` | Export of a domain (JSON / SQLite / one .md) + Anki flash cards |
 | `MCP_Panel.py`, `Start_Panel.bat` | Control panel (GUI in the browser) | ✅ |
 | `migrate_to_english.py` | One-time rename of the old Serbian names | ✅ |

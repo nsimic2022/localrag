@@ -50,6 +50,7 @@ KNOW = str(MCP / "knowledge_mcp_server.py")
 BENCH = str(MCP / "embedding_benchmark.py")
 BUILD_DB = str(MCP / "build_rag_db.py")
 LEARN = str(MCP / "learn.py")
+DISTILL = str(MCP / "destileria.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
 
 # ---------------------------------------------------------------------------
@@ -132,7 +133,8 @@ SECTIONS = [
     ("4", "RAG database (search in Jan)", "Make sure every book in Documents is in the database that Qwen in Jan searches."),
     ("5", "Knowledge – encyclopedia", "One page per topic, merged from all books. After adding books: new topics / refresh pages."),
     ("6", "Learn – export & Anki cards", "When a domain's encyclopedia is written (or updated): one export file and flash cards for Anki."),
-    ("7", "Checks & tools", "When something does not work, after moving to another PC, or when the Docker image changes."),
+    ("7", "Destileria – distil ALL knowledge, no repetition", "Reads every part of every book of a domain: one item per command/option/concept, merged from all books, examples run in Docker, compared with --help, coverage measured → pages + Anki."),
+    ("8", "Checks & tools", "When something does not work, after moving to another PC, or when the Docker image changes."),
 ]
 
 ACTIONS = {
@@ -279,17 +281,34 @@ ACTIONS = {
     "l_status": dict(section="6", name="Cards status", duration="seconds", params=["domain"],
                      what="How many pages have cards and which changed since.", when="Any time.", why="Overview.",
                      cmd=lambda p: [PY, LEARN, "--status", _dom(p)]),
-    "chk_books": dict(section="7", name="Check: book converter", duration="seconds",
+    "d_run": dict(section="7", name="Distil a domain (all steps)", duration="hours – resumable; Stop any time", vpn=True,
+                  params=["domain"],
+                  confirm="Destileria reads EVERY part of every book of this domain with Qwen (many thousands of calls) and runs "
+                          "the examples in Docker. It takes hours; you can stop it any time and it continues. Continue?",
+                  what="1 extract items from every chunk (repeated text skipped) · 2 merge the same item from all books · 3 run "
+                       "examples in Docker · 4 compare commands with their --help · 5 coverage audit · 6 pages · 7 Anki package.",
+                  when="Any time (does not need the RAG database).", why="Clear, exact, checked knowledge without repetition – for learning.",
+                  cmd=lambda p: [PY, DISTILL, "--run", _dom(p)],
+                  file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/000_Index.md"),
+    "d_status": dict(section="7", name="Destileria status", duration="seconds", params=["domain"],
+                     what="How many chunks are read, how many items, how many examples ran, audit coverage.", when="Any time.",
+                     why="Overview.", cmd=lambda p: [PY, DISTILL, "--status", _dom(p)],
+                     file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/review.md"),
+    "d_image": dict(section="7", name="Build the bash test image (destileria-bash)", duration="3–10 min, once",
+                    what="Ubuntu with the usual tools and sample files – bash/Linux examples are run in it.",
+                    when="Once, before the first Destileria run.", why="Without it bash examples are not checked.",
+                    cmd=lambda p: [PY, DISTILL, "--build-image"]),
+    "chk_books": dict(section="8", name="Check: book converter", duration="seconds",
                        what="Python packages, Tesseract, Node.js/npx, RAG database, Qwen server.", when="When something does not work.",
                        why="Diagnosis.", cmd=lambda p: [PY, BOOKS, "--check"]),
-    "chk_knowledge": dict(section="7", name="Check: Knowledge", duration="5–10 s",
+    "chk_knowledge": dict(section="8", name="Check: Knowledge", duration="5–10 s",
                        what="RAG search, Qwen answers, language, output folder.", when="When something does not work.", why="Diagnosis.",
                        cmd=lambda p: [PY, KNOW, "--check"]),
-    "docker_test": dict(section="7", name="Test Docker container", duration="5–10 s",
+    "docker_test": dict(section="8", name="Test Docker container", duration="5–10 s",
                         what="4 small examples through the container (the last one must report: no network).",
                         when="After building the image.", why="So code testing runs safely.",
                         cmd=lambda p: [PY, KNOW, "--docker-test"]),
-    "emb_test": dict(section="7", name="Compare embedding models (optional)", duration="several hours – run overnight", vpn=True,
+    "emb_test": dict(section="8", name="Compare embedding models (optional)", duration="several hours – run overnight", vpn=True,
                      confirm="OPTIONAL comparison only – the RAG database is already set to multilingual-e5-large. "
                              "This runs for hours and the first model it tests is the OLD small one (MiniLM), just as a baseline. Continue?",
                      what="Optional: compares the OLD small model (MiniLM, baseline), multilingual-e5-large (the one RAG_DB uses) "
@@ -297,7 +316,7 @@ ACTIONS = {
                          "Qwen re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
                      when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
                      cmd=lambda p: [PY, BENCH, "--dml"], file="_reports/embedding_benchmark.md"),
-    "docker_build": dict(section="7", name="Build / rebuild Docker image", duration="3–15 min",
+    "docker_build": dict(section="8", name="Build / rebuild Docker image", duration="3–15 min",
                          what="docker build -t knowledge-code docker_code (packages for code testing).",
                          when="First time, or when the Dockerfile changes.", why="Without the image, code tests cannot run in a container.",
                          cmd=lambda p: ["docker", "build", "-t", "knowledge-code", str(MCP / "docker_code")]),
