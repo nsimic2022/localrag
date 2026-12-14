@@ -1,0 +1,28 @@
+# Data – books, converted text, databases and models stay on the computer (size + copyright)
+Input_Books/
+Input_Done/
+Ulaz_Knjige/
+Ulaz_Gotovo/
+Documents/
+Dokumenti/
+RAG_DB/
+RAG_Baza/
+Models/
+Modeli/
+_duplicates/
+_duplikati/
+_reports/
+_izvestaji/
+nodejs/
+
+# Local settings and runtime files
+panel_settings.json
+panel_podesavanja.json
+*.part
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+Thumbs.db
