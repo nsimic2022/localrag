@@ -869,20 +869,26 @@ function params(id){const p={};for(const k of ['domain','topic','count']){const 
 async function run(id){const a=META.actions[id];
  if(a.vpn && ST && !ST.qwen && !confirm('The Qwen server does not respond (VPN off?). The job will run without Qwen or fail. Run anyway?'))return;
  if(a.confirm && !confirm(a.confirm))return;
- try{await api('/api/run',{action:id,params:params(id)});OFF=0;ALL_LINES=[];lastStage=-1;lastCount='';$('log').innerHTML='';poll(true);}catch(e){alert(e.message)}}
+ try{await api('/api/run',{action:id,params:params(id)});poll(true);}catch(e){alert(e.message)}}
 async function stopJob(){if(confirm('Stop the job? Finished work is kept; the next run continues where it stopped.'))await api('/api/stop',{});}
+let INPOLL=false;
 async function poll(once){
- try{const j=await api('/api/job?since='+OFF);
+ if(INPOLL){if(!once)setTimeout(()=>poll(),1000);return;}   // one request at a time, so no line is shown twice
+ INPOLL=true;
+ try{let j=await api('/api/job?since='+OFF);
+  if(j.info&&JOBID!==j.info.id){JOBID=j.info.id;OFF=0;ALL_LINES=[];lastStage=-1;lastCount='';$('log').innerHTML='';
+   j=await api('/api/job?since=0');}   // a new job: start its output from the first line (the loop keeps running)
   const busy=j.running;document.querySelectorAll('button.run[data-a]').forEach(b=>b.disabled=busy);
   $('stopb').style.display=busy?'':'none';
   if(j.info){const o=j.info.result;$('jt').textContent=(busy?'⏳ Running: ':(o=='ok'?'✅ Finished: ':o=='stopped'?'⏹ Stopped: ':o?'⚠ Failed: ':'Last: '))+j.info.name;
-   if(JOBID!==j.info.id){JOBID=j.info.id;OFF=0;ALL_LINES=[];lastStage=-1;lastCount='';$('log').innerHTML='';return poll(true);}}
+}
   if(j.lines.length){const L=$('log');const atB=L.scrollTop+L.clientHeight>=L.scrollHeight-30;
    const old=$('cur');if(old)old.remove();L.insertAdjacentHTML('beforeend',j.lines.map(esc).join('\n')+'\n');OFF=j.total;ALL_LINES=ALL_LINES.concat(j.lines).slice(-400);if(atB)L.scrollTop=L.scrollHeight;}
   let t=$('cur');if(!t){$('log').insertAdjacentHTML('beforeend','<span id="cur"></span>');t=$('cur');}t.textContent=j.current||'';
   if(j.info)drawPipe(j.info.stages,busy,ALL_LINES,j.current);
   if(!busy&&window._wasBusy){refresh(1);loadHist();} window._wasBusy=busy;
  }catch(e){}
+ INPOLL=false;
  if(!once){setTimeout(()=>poll(),1000);}
 }
 async function refresh(force){
