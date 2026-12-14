@@ -890,9 +890,22 @@ class PDFConverter:
                         res.images_saved += 1
                         cap = (caps[k] if k < len(caps) else "").strip()
                         block.append(_figure_md(name, assets.name, cap or f"page {i + 1} figure {k + 1}"))
+                if FIGURES and category != "fitness":
+                    for v, (r, cap) in enumerate(_vector_figures(page, big_rects)[:4]):
+                        if res.images_saved >= FIGURE_MAX_PER_BOOK:
+                            break
+                        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), clip=r)
+                        assets.mkdir(parents=True, exist_ok=True)
+                        name = f"f{i + 1:04d}_v{v + 1}.png"
+                        pix.save(str(assets / name))
+                        res.images_saved += 1
+                        block.append(_figure_md(name, assets.name, cap))
             parts.append("".join(block))
         doc.close()
         dst.write_text("".join(parts) + "\n", encoding="utf-8")
+        if FIGURES and assets.exists():
+            with contextlib.suppress(Exception):
+                (assets / ".vector_done").write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
 
 
 # ===================================================================
@@ -1108,6 +1121,63 @@ def _to_png(data: bytes) -> Optional[bytes]:
 # ===================================================================
 #  TXT
 # ===================================================================
+
+_FIG_CAP_RE = re.compile(r"^\s*(?:Figure|Fig\.|Slika)\s*\d+(?:[.\-–]\d+)*", re.I)
+
+
+def _vector_figures(page, skip: list) -> list:
+    """Drawn (vector) figures – diagrams made of lines and boxes, not pictures. Accepted only next to a
+    "Figure N.N" caption, so tables (also drawn) are not taken. Returns [(rect, caption)]."""
+    try:
+        caps = []
+        for b in page.get_text("blocks"):
+            if len(b) >= 5 and _FIG_CAP_RE.match(b[4] or ""):
+                caps.append((fitz.Rect(b[:4]), re.sub(r"\s+", " ", b[4]).strip()[:200]))
+        if not caps:
+            return []
+        rects = [fitz.Rect(d["rect"]) + (-0.5, -0.5, 0.5, 0.5) for d in page.get_drawings() if d.get("rect") is not None]
+        rects = [r for r in rects if r.is_valid and not r.is_infinite and r.width < page.rect.width * 0.98]   # lines have 0 width
+        if len(rects) < 6:
+            return []
+        # merge drawings that touch or lie within 14 pt of each other
+        rects.sort(key=lambda r: (r.y0, r.x0))
+        groups: list = []
+        for r in rects:
+            near = r + (-14, -14, 14, 14)
+            for g in groups:
+                if g["box"].intersects(near):
+                    g["box"] |= r
+                    g["n"] += 1
+                    break
+            else:
+                groups.append({"box": fitz.Rect(r), "n": 1})
+        changed = True
+        while changed:                                     # groups that grew into each other
+            changed = False
+            for i in range(len(groups)):
+                for j in range(len(groups) - 1, i, -1):
+                    if (groups[i]["box"] + (-14, -14, 14, 14)).intersects(groups[j]["box"]):
+                        groups[i]["box"] |= groups[j]["box"]
+                        groups[i]["n"] += groups[j]["n"]
+                        del groups[j]
+                        changed = True
+        out = []
+        for cap_rect, cap in caps:
+            best = None
+            for g in groups:
+                b = g["box"]
+                if g["n"] < 4 or b.width < 110 or b.height < 50 or any(abs(b & s) > 0.5 * abs(b) for s in skip):
+                    continue
+                gap = cap_rect.y0 - b.y1 if cap_rect.y0 >= b.y1 - 4 else b.y0 - cap_rect.y1    # caption under or above
+                if -4 <= gap <= 60 and (b.x0 < cap_rect.x1 and cap_rect.x0 < b.x1):
+                    if best is None or gap < best[0]:
+                        best = (gap, b)
+            if best:
+                out.append(((best[1] + (-10, -10, 10, 10)) & page.rect, cap))
+        return out
+    except Exception:
+        return []
+
 
 def _figure_md(name: str, folder: str, caption: str) -> str:
     """Figure link + caption; the caption line is what search and the encyclopedia see."""
@@ -2014,7 +2084,8 @@ def environment_report() -> str:
 def add_figures_existing(domain: str = "", progress=print) -> str:
     """Books converted before figures were kept: take the figures from the original PDF (in Input_Done or
     Input_Books) and put links right after the matching <!-- page N --> marker. Text is not touched.
-    Books that already have an _images folder are skipped. EPUB books have no page markers -> skipped."""
+    Pages that already have figures are skipped, so it is safe to run again. Also takes drawn (vector) diagrams
+    that sit next to a "Figure N.N" caption. EPUB books have no page markers -> skipped."""
     if fitz is None:
         return "❌ PyMuPDF is not installed"
     originals: Dict[str, Path] = {}
@@ -2027,7 +2098,10 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
     done = skipped = no_orig = figs = 0
     for n, md in enumerate(mds, 1):
         assets = md.parent / (md.stem + "_images")
-        if assets.exists():
+        have_pages = {int(m.group(1)) for m in (re.match(r"f(\d{4})_", f.name) for f in assets.glob("f*")) if m} \
+            if assets.exists() else set()
+        mark = assets / ".vector_done"
+        if mark.exists():
             skipped += 1
             continue
         src = originals.get(_norm(md.stem))
@@ -2052,6 +2126,8 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
             if count >= FIGURE_MAX_PER_BOOK:
                 break
             page = doc[i]
+            if (i + 1) in have_pages:
+                continue                                    # this page already has its figures
             ptxt = page.get_text("text")
             if len(ptxt.strip()) < TEXT_THRESHOLD:
                 continue                                    # scanned page: the image is the page itself
@@ -2080,7 +2156,18 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
                     add.setdefault(i + 1, []).append(_figure_md(name, assets.name, cap).strip("\n"))
                     k += 1
                     count += 1
+            big = [fitz.Rect(x["bbox"]) for x in page.get_image_info()] if hasattr(page, "get_image_info") else []
+            for v, (r, cap) in enumerate(_vector_figures(page, big)[:4]):
+                if count >= FIGURE_MAX_PER_BOOK:
+                    break
+                assets.mkdir(parents=True, exist_ok=True)
+                name = f"f{i + 1:04d}_v{v + 1}.png"
+                page.get_pixmap(matrix=fitz.Matrix(2, 2), clip=r).save(str(assets / name))
+                add.setdefault(i + 1, []).append(_figure_md(name, assets.name, cap).strip("\n"))
+                count += 1
         doc.close()
+        if assets.exists():
+            mark.write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
         if not add:
             continue
 
