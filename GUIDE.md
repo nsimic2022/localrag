@@ -113,7 +113,7 @@ code cells as code. Subfolders are kept, so a whole project folder can be droppe
 ```powershell
 py books_mcp_server.py --convert-all                    # convert → clean → add to RAG (automatic)
 py books_mcp_server.py --move-done                      # originals → Input_Done
-py books_mcp_server.py --duplicates --domain Python     # is the same book already there? (11.4)
+py books_mcp_server.py --duplicates                     # is the same book already there? all domains at once (11.4)
 py knowledge_mcp_server.py --update Python              # encyclopedia: new topics + refreshed pages, one step
 ```
 `--update` = `--new-topics Python --apply` followed by `--all Python`. Step by step instead:
@@ -178,7 +178,7 @@ the text is not touched. Run it **before** building the RAG database. EPUB books
 ### 4.3 Duplicates
 | Command | What it does |
 |---|---|
-| `py books_mcp_server.py --duplicates --domain Python` | Report + plan (moves nothing) |
+| `py books_mcp_server.py --duplicates [--domain Python]` | Report + plan (moves nothing); without `--domain` all books at once, also across domains |
 | `py books_mcp_server.py --duplicates-apply` | Moves **approved** plan entries to `_duplicates\` and removes them from RAG |
 Review in the panel (step 2, side by side) – see 11.4.
 

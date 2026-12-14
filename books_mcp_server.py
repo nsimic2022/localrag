@@ -1719,7 +1719,9 @@ def dup_scan(domain: str = "") -> str:
     files = sorted(p for p in root.rglob("*.md") if "_Knowledge" not in p.parts and not p.name.startswith("_"))
     sk: Dict[Path, set] = {}
     wc: Dict[Path, int] = {}
-    for p in files:
+    for n, p in enumerate(files, 1):
+        if n % 10 == 0 or n == len(files):
+            _status_line(f"[{n}/{len(files)}] reading {p.relative_to(OUTPUT_DIR)}")
         with contextlib.suppress(Exception):
             h, w = _book_sketch(p)
             if w > 3000:
@@ -1757,7 +1759,8 @@ def dup_scan(domain: str = "") -> str:
     for p in sk:
         groups.setdefault(find(p), []).append(p)
     groups_l = [g for g in groups.values() if len(g) > 1]
-    plan, L = [], [f"📚 Checked {len(sk)} books · duplicate/edition groups: {len(groups_l)} · to check manually: {len(to_check)}", ""]
+    print(file=sys.stderr)
+    plan, L = [], [f"📚 Checked {len(sk)} books{' in ' + domain if domain else ' in all domains'} · duplicate/edition groups: {len(groups_l)} · to check manually: {len(to_check)}", ""]
     for g in sorted(groups_l, key=lambda g: -len(g)):
         g = sorted(g, key=lambda p: _book_rank(p, wc[p]), reverse=True)
         keep, rest = g[0], g[1:]

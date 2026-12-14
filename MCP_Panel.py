@@ -150,12 +150,12 @@ ACTIONS = {
                      when="After converting.", why="So Input_Books only contains what is still waiting.",
                      cmd=lambda p: [PY, BOOKS, "--move-done"]),
     # 2 – duplicates
-    "dup_find": dict(section="2", name="Find duplicates", duration="1–5 min per domain, ~10–20 min for all", params=["domain_opt"],
-                     what="Compares the content of all books (all domains at once, or one domain) and proposes which copy stays. "
-                          "All domains also finds the same book saved in two domains. Moves nothing.",
+    "dup_find": dict(section="2", name="Find duplicates", duration="~10–20 min for all books",
+                     what="Compares the content of ALL books at once (all domains, so the same book saved in two domains is "
+                          "found too) and proposes which copy stays. Moves nothing.",
                      when="After a larger batch of new books.",
                      why="Copies clutter search results and falsely boost “confirmed in N books”.",
-                     cmd=lambda p: [PY, BOOKS, "--duplicates"] + (["--domain", _dom(p)] if p.get("domain") else []),
+                     cmd=lambda p: [PY, BOOKS, "--duplicates"],
                      file="_reports/duplicates_report.txt"),
     "dup_review": dict(section="2", name="Review duplicates side by side", duration="your time", ui="dup",
                        what="Every proposed pair next to each other (size, year, edition, beginning and middle of the text). "
@@ -169,18 +169,18 @@ ACTIONS = {
                       when="After reviewing.", why="Clean database – one best copy per book.",
                       cmd=lambda p: [PY, BOOKS, "--duplicates-apply"]),
     # 3 – cleanup
-    "clean": dict(section="3", name="Clean up existing Markdown", duration="~1.5 min per book", vpn=True, params=["domain_opt"], stages="clean",
-                  what="Cleans Markdown files not yet processed with the latest rules (from the originals) and re-adds them to RAG.",
+    "clean": dict(section="3", name="Clean up existing Markdown", duration="~1.5 min per book that needs it", vpn=True, stages="clean",
+                  what="Checks ALL books and cleans only those not yet processed with the latest rules (from the originals); re-adds them to RAG.",
                   when="Once, or after a new rules version. Already cleaned files are skipped.",
                   why="Clean text and valid code → better search and better encyclopedia.",
-                  cmd=lambda p: [PY, BOOKS, "--clean-existing"] + (["--domain", _dom(p)] if p.get("domain") else [])),
+                  cmd=lambda p: [PY, BOOKS, "--clean-existing"]),
     "add_figures": dict(section="3", name="Add figures to older books", duration="~10–60 s per book",
-                        params=["domain_opt"], stages="clean",
-                        what="Books converted before figures were kept: takes diagrams/charts from the original PDF (Input_Done) "
+                        stages="clean",
+                        what="All books converted before figures were kept: takes diagrams/charts from the original PDF (Input_Done) "
                              "and links them under the right page. The text is not changed.",
                         when="Once, BEFORE building the RAG database. Books that already have images are skipped.",
                         why="The encyclopedia can then show the important figures from the books.",
-                        cmd=lambda p: [PY, BOOKS, "--add-figures"] + (["--domain", _dom(p)] if p.get("domain") else [])),
+                        cmd=lambda p: [PY, BOOKS, "--add-figures"]),
     "rejected": dict(section="3", name="Rejected code report", duration="seconds",
                      what="Code blocks Qwen was not allowed / not able to fix, grouped by reason and book.",
                      when="After cleanup, to improve the rules together with Claude.", why="Feedback loop for the rules.",
