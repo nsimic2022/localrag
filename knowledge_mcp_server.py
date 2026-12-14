@@ -1053,9 +1053,27 @@ def _undefined_names(code: str) -> List[str]:
     return sorted(used - bound)
 
 
+_IMAGE_CHECKED = False
+
+
+def _ensure_image() -> None:
+    """The image built before the English rename is called znanje-kod: tag it as knowledge-code once (nothing rebuilt)."""
+    global _IMAGE_CHECKED
+    if _IMAGE_CHECKED:
+        return
+    _IMAGE_CHECKED = True
+    import subprocess as _sp
+    with contextlib.suppress(Exception):
+        if _sp.run(["docker", "image", "inspect", CODE_DOCKER_IMAGE], capture_output=True, timeout=10).returncode != 0 \
+                and CODE_DOCKER_IMAGE == "knowledge-code" \
+                and _sp.run(["docker", "image", "inspect", "znanje-kod"], capture_output=True, timeout=10).returncode == 0:
+            _sp.run(["docker", "tag", "znanje-kod", "knowledge-code"], capture_output=True, timeout=20)
+
+
 def _run_docker(code: str) -> Tuple[str, str]:
     """Runs an example in a fresh container: no network, read-only, /tmp in RAM, 1 GB / 1 CPU, removed afterwards."""
     import subprocess as _sp, uuid
+    _ensure_image()
     if _RIZIK_DOCKER.search(code):
         return "skipped", "server / GUI / input – does not finish by itself"
     name = f"knowledge-code-{uuid.uuid4().hex[:10]}"

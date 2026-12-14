@@ -411,7 +411,16 @@ def _qwen_ok(url: str):
 def _docker_state():
     try:
         r = subprocess.run(["docker", "image", "inspect", "knowledge-code"], capture_output=True, timeout=8)
-        return "ok" if r.returncode == 0 else "no image"
+        if r.returncode != 0:
+            # the image built before the English rename is called znanje-kod: give it the new name (nothing is rebuilt)
+            old = subprocess.run(["docker", "image", "inspect", "znanje-kod"], capture_output=True, timeout=8)
+            if old.returncode == 0:
+                subprocess.run(["docker", "tag", "znanje-kod", "knowledge-code"], capture_output=True, timeout=15)
+                r = subprocess.run(["docker", "image", "inspect", "knowledge-code"], capture_output=True, timeout=8)
+        if r.returncode == 0:
+            return "ok"
+        info = subprocess.run(["docker", "info"], capture_output=True, timeout=10)
+        return "no image" if info.returncode == 0 else "not running"
     except FileNotFoundError:
         return "not installed"
     except Exception:
