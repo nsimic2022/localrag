@@ -563,7 +563,7 @@ def dup_list() -> dict:
     for it in plan:
         it["exists"] = bool(_doc(it["drop"]) and _doc(it["drop"]).exists())
         it["keep_exists"] = bool(_doc(it["keep"]) and _doc(it["keep"]).exists())
-        it.setdefault("approved", it.get("kind") == "duplikat")
+        it.setdefault("approved", it.get("kind") in ("duplicate", "duplikat"))
     in_plan = {frozenset((it["drop"], it["keep"])) for it in plan}
     check = [c for c in check if frozenset((c["a"], c["b"])) not in in_plan
              and _doc(c["a"]) and _doc(c["a"]).exists() and _doc(c["b"]) and _doc(c["b"]).exists()]
@@ -726,7 +726,8 @@ select,input{border:1px solid var(--line);border-radius:6px;padding:4px 6px;font
 .pipe{display:flex;gap:6px;margin:4px 0 10px;flex-wrap:wrap}
 .stg{flex:1;min-width:90px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:12px;text-align:center;background:#fafbfc;color:var(--mut)}
 .stg b{display:block;font-size:12.5px;color:#475467}.stg.done{background:#e8f7ee;border-color:#b7e4c7}.stg.done b{color:var(--ok)}
-.stg.act{background:#eef4ff;border-color:var(--acc);box-shadow:0 0 0 2px #dbe7ff}.stg.act b{color:var(--acc)}
+.stg.now{background:#eef4ff;border-color:var(--acc);box-shadow:0 0 0 2px #dbe7ff}.stg.now b{color:var(--acc)}
+.stg.skip{background:#f2f4f7;border-style:dashed}.stg.skip b{color:#98a2b3}.stg i{display:block;font-style:normal;font-size:11px;color:#b54708;margin-top:2px}
 .bar{height:6px;background:#eef0f3;border-radius:99px;overflow:hidden;margin-bottom:8px}.bar i{display:block;height:100%;background:var(--acc);width:0}
 .cnt{font-size:12px;color:var(--mut);margin-bottom:4px}
 #log{background:#0f1420;color:#d6dbe5;font:12.5px/1.4 Consolas,ui-monospace,monospace;border-radius:8px;padding:10px;height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
@@ -745,7 +746,11 @@ nav.steps button{background:#fff;border:1px solid var(--line);border-radius:99px
 #dupm .box{width:min(1400px,96vw);height:92vh}
 .dbody{flex:1;overflow:auto;padding:10px 14px}
 table.dp{width:100%;border-collapse:collapse;font-size:13px}table.dp td,table.dp th{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
-table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:12px}table.dp tr.done td{opacity:.45}
+table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:12px}table.dp tr.done td{color:#667085!important;text-decoration:line-through}
+button.mini{background:#fff;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:2px 8px;font-size:12px;cursor:pointer;margin:1px 2px}
+button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font-size:13px;color:#344054}
+.note{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:#fff7e6;border:1px solid #f5c26b;color:#7a4b00;font-size:13px}
+.dbar button{white-space:nowrap}
 .pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11.5px;font-weight:600}
 .pill.pg{background:#e7f6ee;color:var(--ok)}.pill.py{background:#fef3c7;color:#92400e}.pill.pred{background:#fdecec;color:var(--err)}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -753,7 +758,7 @@ table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:12px}tabl
 .bk h3{margin:0 0 6px;font-size:13.5px;word-break:break-all}.bk .meta{font-size:12px;color:var(--mut);margin-bottom:6px}
 .bk pre{white-space:pre-wrap;font:12px/1.4 Consolas,monospace;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px;max-height:30vh;overflow:auto;margin:4px 0 8px}
 .bk ul{margin:4px 0 8px 16px;padding:0;font-size:12px;max-height:14vh;overflow:auto}
-.dbar{display:flex;gap:8px;align-items:center;padding:8px 14px;border-top:1px solid var(--line)}
+.dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);background:#fafbfc}
 @media(max-width:1050px){.wrap{grid-template-columns:1fr}.wrap>.col:last-child{position:static}.sys{grid-template-columns:repeat(2,1fr)}.cmp{grid-template-columns:1fr}}
 </style></head><body>
 <header><h1>📚 MCP Panel</h1><span id="hdr" style="font-size:12.5px;color:#cbd5e1"></span><span class="sp"></span>
@@ -801,7 +806,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const dot=(c,t)=>`<i class="dot ${c}" title="${esc(t)}"></i>`;
 async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});
  const ct=r.headers.get('content-type')||'';const d=ct.includes('json')?await r.json():await r.text();if(!r.ok)throw new Error(d.error||d);return d;}
-function domSel(id,opt){return `<select id="${id}">${opt?'<option value="">all domains</option>':''}${META.domains.map(o=>`<option ${o=='Python'?'selected':''}>${esc(o)}</option>`).join('')}</select>`}
+function domSel(id,opt){return `<select id="${id}">${opt?'<option value="">all domains</option>':''}${META.domains.map(o=>`<option ${!opt&&o=='Python'?'selected':''}>${esc(o)}</option>`).join('')}</select>`}
 
 /* ---------- pipeline stages (what the running job is doing right now) ---------- */
 const PIPES={
@@ -819,12 +824,20 @@ let lastStage=-1, lastCount='';
 function drawPipe(kind,busy,lines,cur){
  const P=PIPES[kind];if(!P){$('pipebox').style.display='none';return;}
  $('pipebox').style.display='';
- const recent=lines.slice(-6).join('\n');
- let s=stageOf(kind,cur);if(s<0)s=stageOf(kind,lines.slice(-1)[0]||'');if(s<0)s=lastStage;lastStage=s;
+ // lines of the CURRENT book/topic only (since its last [n/N] line); the stages it reached stay lit
+ let k=lines.length-1;while(k>=0&&!/\[\d+\/\d+\]/.test(lines[k]))k--;
+ const mine=(k>=0?lines.slice(k):lines.slice(-8)).concat(cur?[cur]:[]);
+ let s=-1;for(const l of mine){const x=stageOf(kind,l);if(x>s)s=x;}
+ const fin=mine.some(l=>/✅|❌/.test(l));if(fin)s=P.length-1;
+ if(s<0)s=lastStage;lastStage=s;
+ const txt=mine.join('\n');const ragI=P.findIndex(x=>x[0].startsWith('RAG'));
+ const ragSkip=ragI>=0&&(/NOT added to RAG|RAG off|RAG database does not exist/.test(txt)||(fin&&!/adding to the RAG/.test(txt)));
  const all=(lines.join('\n')+'\n'+(cur||''));const ms=[...all.matchAll(/\[(\d+)\/(\d+)\]/g)];
  if(ms.length){const m=ms[ms.length-1];lastCount=`${kind=='knowledge'?'Topic':'Book'} ${m[1]} of ${m[2]}`;$('barfill').style.width=(100*(+m[1]-1+(s>=0?(s+1)/P.length:0))/+m[2]).toFixed(1)+'%';}
  $('cnt').textContent=(busy?'':'(finished) ')+lastCount;
- $('pipe').innerHTML=P.map(([n,d],i)=>`<div class="stg ${!busy?'done':i<s?'done':i==s?'act':''}"><b>${n}</b>${d}</div>`).join('');}
+ $('pipe').innerHTML=P.map(([n,d],i)=>{const skip=i==ragI&&ragSkip&&(i<=s||!busy);
+  const c=skip?'skip':(!busy||i<s||(fin&&i==s))?'done':i==s?'now':'';
+  return `<div class="stg ${c}"><b>${n}</b>${d}${skip?'<i>skipped – no RAG database yet / auto-add off</i>':''}</div>`;}).join('');}
 let ALL_LINES=[];
 
 async function build(){
@@ -836,10 +849,10 @@ async function build(){
   h+=`<div class="card" id="sec${n}"><h2><span class="n">${n}</span>${esc(naz)}</h2><p class="sub">${esc(when)}</p>`;
   for(const [id,a] of Object.entries(META.actions)){ if(a.section!=n)continue;
    let pr='';const ps=a.params||[];
-   if(ps.includes('domain'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_oblast');
-   if(ps.includes('domain_opt'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_oblast',true);
-   if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_tema" style="max-width:320px"></select>`;
-   if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_broj" type="number" value="40" style="width:70px">`;
+   if(ps.includes('domain'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain');
+   if(ps.includes('domain_opt'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain',true);
+   if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_topic" style="max-width:320px"></select>`;
+   if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
    const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`:`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
    h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">VPN</span>':''}</div>
     <div class="bt">${btn}${a.has_file?`<button class="lnk" onclick="showFile('${id}')">Show report</button>`:''}</div>
@@ -847,10 +860,10 @@ async function build(){
     ${pr?`<div class="pr">${pr}</div>`:''}</div>`;}
   h+='</div>';}
  $('sections').innerHTML=h;
- const zt=$('p_k_topic_oblast'); if(zt){zt.onchange=loadTopics;loadTopics();}
+ const zt=$('p_k_topic_domain'); if(zt){zt.onchange=loadTopics;loadTopics();}
 }
-async function loadTopics(){const o=$('p_k_topic_oblast').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
- $('p_k_topic_tema').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
+async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
+ $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
 function params(id){const p={};for(const k of ['domain','topic','count']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
 async function run(id){const a=META.actions[id];
  if(a.vpn && ST && !ST.qwen && !confirm('The Qwen server does not respond (VPN off?). The job will run without Qwen or fail. Run anyway?'))return;
@@ -906,7 +919,7 @@ async function loadHist(){const h=await api('/api/history');
   return `<tr><td>${r.start.replace('T',' ').slice(5,16)}</td><td>${esc(r.name)}</td><td>${d}</td><td>${res}</td>
   <td><button class="lnk" onclick="showLog('${r.log}','${esc(r.name)}')">output</button></td></tr>`}).join('');}
 async function showLog(id,n){$('mt').textContent=n;$('mb').textContent=await api('/api/log?id='+encodeURIComponent(id));$('mod').style.display='flex';}
-async function showFile(a,dom){const o=dom||($('p_'+a+'_oblast')||{}).value||'';$('mt').textContent=META.actions[a].name+(o?' · '+o:'');
+async function showFile(a,dom){const o=dom||($('p_'+a+'_domain')||{}).value||'';$('mt').textContent=META.actions[a].name+(o?' · '+o:'');
  $('mb').textContent=await api('/api/file?action='+a+'&domain='+encodeURIComponent(o));$('mod').style.display='flex';}
 function closeM(){$('mod').style.display='none'}
 function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('setm').style.display='flex'}
@@ -919,27 +932,29 @@ function dupClose(){if(DIRTY&&!confirm('You have unsaved decisions. Close withou
 const kindPill=k=>k=='duplicate'?'<span class="pill pg">same book</span>':k&&k.startsWith('other')?'<span class="pill py">other edition / partly same</span>':'<span class="pill py">'+esc(k||'manual')+'</span>';
 function dupListView(){
  $('dupback').style.display='none';$('dupt').textContent='Review duplicates – approve each pair';
- const P=DUP.plan, open=P.filter(x=>x.exists);
- let h=`<p class="sub" style="margin:0 0 8px">Green = stays in Documents, red = goes to _duplicates (only if approved). Click <b>Compare</b> to see both books side by side. Nothing moves until you press “Apply approved duplicates” in the panel.</p>`;
+ const P=DUP.plan, open=P.filter(x=>x.exists), moved=P.length-open.length;
+ let h=`<p class="intro">🔴 red = goes to _duplicates · 🟢 green = stays. <b>Compare</b> shows both books. Nothing moves until “Apply approved duplicates”.</p>`;
+ if(P.length&&!open.length)h+=`<p class="note">All ${P.length} pairs of this plan were already moved. Run <b>Find duplicates</b> (step 2) for a domain to get a new plan.</p>`;
+ else if(moved)h+=`<p class="sub" style="margin:0 0 8px">${moved} pairs already moved – <label><input type="checkbox" id="showmoved" ${window.SHOWMOVED?'checked':''} onchange="window.SHOWMOVED=this.checked;dupListView()"> show them</label></p>`;
  h+=`<table class="dp"><tr><th style="width:70px">Approve</th><th>Goes to _duplicates</th><th>Stays in Documents</th><th style="width:80px">Similarity</th><th style="width:170px">Type</th><th style="width:150px"></th></tr>`;
- P.forEach((it,i)=>{h+=`<tr class="${it.exists?'':'done'}"><td><input type="checkbox" ${it.approved?'checked':''} ${it.exists?'':'disabled'} onchange="DUP.plan[${i}].approved=this.checked;DIRTY=true;dupBar()"></td>
+ P.forEach((it,i)=>{if(!it.exists&&!window.SHOWMOVED&&open.length)return;h+=`<tr class="${it.exists?'':'done'}"><td><input type="checkbox" ${it.approved?'checked':''} ${it.exists?'':'disabled'} onchange="DUP.plan[${i}].approved=this.checked;DIRTY=true;dupBar()"></td>
   <td style="color:#b42318;word-break:break-all">${esc(it.drop)}${it.exists?'':' <i>(already moved)</i>'}</td>
   <td style="color:#067647;word-break:break-all">${esc(it.keep)}${it.keep_exists===false?' <span class="pill pred">missing!</span>':''}</td>
   <td>${Math.round((it.similarity||0)*100)}%</td><td>${kindPill(it.kind)}</td>
-  <td>${it.exists?`<button class="lnk" onclick="dupCompare('p',${i})">Compare</button> · <button class="lnk" onclick="dupSwap(${i})">Swap</button>`:''}</td></tr>`;});
+  <td>${it.exists?`<button class="mini" onclick="dupCompare('p',${i})">Compare</button> <button class="mini" onclick="dupSwap(${i})">Swap</button>`:''}</td></tr>`;});
  if(!P.length)h+=`<tr><td colspan="6" class="sub">No plan yet – run “Find duplicates” first.</td></tr>`;
  h+='</table>';
  if(DUP.check.length){h+=`<h3 style="font-size:14px;margin:18px 0 4px">To check manually – similar content, different titles (not in the plan)</h3>
   <table class="dp"><tr><th>Book A</th><th>Book B</th><th style="width:80px">Similarity</th><th style="width:220px"></th></tr>`;
   DUP.check.forEach((c,i)=>{h+=`<tr><td style="word-break:break-all">${esc(c.a)}</td><td style="word-break:break-all">${esc(c.b)}</td><td>${Math.round(c.similarity*100)}%</td>
-   <td><button class="lnk" onclick="dupCompare('c',${i})">Compare</button></td></tr>`;});
+   <td><button class="mini" onclick="dupCompare('c',${i})">Compare</button></td></tr>`;});
   h+='</table>';}
  $('dupbody').innerHTML=h;dupBar();}
 function dupBar(){const P=DUP.plan.filter(x=>x.exists);const a=P.filter(x=>x.approved).length;
  $('dupbar').innerHTML=`<span style="flex:1">${a} of ${P.length} open pairs approved</span>
-  <button class="lnk" onclick="DUP.plan.forEach(x=>{if(x.exists)x.approved=true});DIRTY=true;dupListView()">approve all</button>
-  <button class="lnk" onclick="DUP.plan.forEach(x=>x.approved=false);DIRTY=true;dupListView()">reject all</button>
-  <button class="run" onclick="dupSave()">Save decisions</button>`;}
+  <button class="run sec" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>{if(x.exists)x.approved=true});DIRTY=true;dupListView()">Approve all</button>
+  <button class="run sec" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>x.approved=false);DIRTY=true;dupListView()">Reject all</button>
+  <button class="run" ${P.length?'':'disabled'} onclick="dupSave()">Save decisions</button>`;}
 function dupSwap(i){const it=DUP.plan[i];[it.drop,it.keep]=[it.keep,it.drop];it.kind=(it.kind||'')+'';DIRTY=true;
  it.exists=true;dupListView();}
 async function dupSave(){try{const r=await api('/api/dup',{plan:DUP.plan.filter(x=>x.exists)});DIRTY=false;

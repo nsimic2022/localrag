@@ -2114,7 +2114,10 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
         if not re.search(r"<!-- (?:page|strana) \d+ -->", text):
             skipped += 1
             continue
-        progress(_status_line(f"[{n}/{len(mds)}] {md.name}"))
+        if progress is print:
+            _status_line(f"[{n}/{len(mds)}] {md.name}")
+        else:
+            progress(f"[{n}/{len(mds)}] {md.name}")
         try:
             doc = fitz.open(str(src))
         except Exception as e:
