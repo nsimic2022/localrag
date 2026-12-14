@@ -9,6 +9,7 @@ Default model: multilingual-e5-large (GUIDE 15)
                                  # estimates how long the whole database will take
   py build_rag_db.py            # builds/continues RAG_DB (days; Ctrl+C / Stop any time, it continues)
   py build_rag_db.py --domain Python  # only one domain (others can follow later, same database)
+  --gpu (or env RAG_DEVICE=dml)        # embed on the Intel/AMD GPU through DirectML instead of the CPU
 
 Uses one long-running mcp-local-rag process (the model is loaded once), stops by itself if the disk gets full,
 refuses to mix two different models in one database.
@@ -16,6 +17,7 @@ refuses to mix two different models in one database.
 from __future__ import annotations
 
 import json
+import threading
 import os
 import shutil
 import sys
@@ -30,7 +32,7 @@ from embedding_benchmark import Rag  # noqa: E402  (same small MCP client)
 
 MODEL = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")
 DTYPE = os.environ.get("RAG_DTYPE", "q8")
-DEVICE = os.environ.get("RAG_DEVICE", "cpu")
+DEVICE = "dml" if "--gpu" in sys.argv else os.environ.get("RAG_DEVICE", "cpu")   # dml = Intel/AMD GPU through DirectML
 MIN_FREE_GB = float(os.environ.get("MIN_FREE_GB", "8"))
 
 
@@ -61,6 +63,8 @@ def free_gb() -> float:
 
 def fmt(sec: float) -> str:
     sec = int(sec)
+    if sec < 120:
+        return f"{sec} s"
     if sec >= 86400:
         return f"{sec / 86400:.1f} days"
     if sec >= 3600:
@@ -68,7 +72,47 @@ def fmt(sec: float) -> str:
     return f"{sec / 60:.0f} min"
 
 
+_SPEED = {"bytes": 0.0, "sec": 0.0, "bytes_per_chunk": 0.0}
+
+
+def _ticker(p: Path, stop: threading.Event) -> None:
+    """While a book is being embedded: one line that updates every 2 s – time, estimated %, estimated chunks."""
+    size = p.stat().st_size
+    t0 = time.time()
+    bpc = _SPEED["bytes_per_chunk"] or 1150.0
+    est_chunks = size / bpc
+    while not stop.wait(2):
+        el = time.time() - t0
+        if _SPEED["sec"] > 0:
+            total = size / (_SPEED["bytes"] / _SPEED["sec"])
+            pct = min(99, el / max(total, 1) * 100)
+            msg = f"      embedding · {fmt(el)} · ~{pct:.0f}% · ~{int(est_chunks * pct / 100)}/{int(est_chunks)} chunks · ~{fmt(max(0, total - el))} left for this book"
+        else:
+            msg = f"      embedding · {fmt(el)} · ~{int(est_chunks)} chunks in this book · measuring the speed on the first book…"
+        print("\r" + msg.ljust(110), end="", file=sys.stderr, flush=True)
+    print("\r" + " " * 110 + "\r", end="", file=sys.stderr, flush=True)
+
+
 def ingest_one(rag: Rag, p: Path) -> int:
+    stop = threading.Event()
+    th = threading.Thread(target=_ticker, args=(p, stop), daemon=True)
+    th.start()
+    t = time.time()
+    try:
+        ch = _ingest_one(rag, p)
+    finally:
+        stop.set()
+        th.join(3)
+    if ch:
+        dt = time.time() - t
+        _SPEED["bytes"] += p.stat().st_size
+        _SPEED["sec"] += dt
+        _SPEED["bytes_per_chunk"] = _SPEED["bytes"] / max(1, (_SPEED.get("chunks", 0) + ch))
+        _SPEED["chunks"] = _SPEED.get("chunks", 0) + ch
+    return ch
+
+
+def _ingest_one(rag: Rag, p: Path) -> int:
     last = None
     for attempt in range(4):
         try:
@@ -96,7 +140,6 @@ def proba():
         mb = sec = chunks = 0.0
         for i, b in enumerate(books, 1):
             say(f"[{i}/{len(books)}] {b.relative_to(DOK)}  ({b.stat().st_size / 1e6:.1f} MB)")
-            print("      adding to the RAG database", end="\r", file=sys.stderr, flush=True)
             t = time.time()
             ch = ingest_one(rag, b)
             dt = time.time() - t
@@ -150,7 +193,6 @@ def build():
                 break
             rel = str(p.relative_to(DOK))
             say(f"[{n}/{len(todo)}] {rel}")
-            print("      adding to the RAG database", end="\r", file=sys.stderr, flush=True)
             t = time.time()
             try:
                 ch = ingest_one(rag, p)

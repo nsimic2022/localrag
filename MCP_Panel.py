@@ -63,6 +63,7 @@ DEFAULTS = {
     "RAG_DB_PATH": os.environ.get("RAG_DB_PATH", ""),
     "RAG_MODEL_NAME": os.environ.get("RAG_MODEL_NAME", ""),
     "RAG_DTYPE": os.environ.get("RAG_DTYPE", ""),
+    "RAG_DEVICE": os.environ.get("RAG_DEVICE", "cpu"),
 }
 
 
@@ -198,7 +199,13 @@ ACTIONS = {
                      what="Loads multilingual-e5-large (100 languages incl. Serbian), puts 2 books into a throw-away test database, "
                          "measures speed and estimates how long the whole new database will take and how big it will be.",
                      when="Before building the new database.", why="Checks that the model works on this laptop and gives real numbers.",
-                     cmd=lambda p: [PY, BUILD_DB, "--test"]),
+                     stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test"]),
+    "db_speed_test_gpu": dict(section="4", name="Speed test on the Intel GPU (DirectML)", duration="5–20 min",
+                     what="The same 2-book test, but the model runs on the Intel Arc GPU instead of the CPU. Compare the "
+                         "chunks/s with the CPU test: if the GPU is clearly faster, set ⚙ Settings → Embedding runs on → Intel GPU "
+                         "before building the database.",
+                     when="After the CPU speed test.", why="The CPU does ~1.5 chunks/s with this big model – the GPU may be several times faster.",
+                     stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test", "--gpu"]),
     "db_build": dict(section="4", name="Build the RAG database (multilingual-e5-large)", duration="days – runs in the background, resumable", stages="rag",
                      confirm="Builds MCP\\RAG_DB from all Markdown in Documents with multilingual-e5-large. This takes days; "
                              "you can stop it any time and it continues where it stopped. Books already added are searchable in Jan right away. Continue?",
@@ -808,6 +815,7 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
   <label>RAG database folder (RAG_DB_PATH) – empty = MCP\RAG_DB</label><input id="s_db" placeholder="(default: MCP\RAG_DB)">
   <label>Embedding model (RAG_MODEL_NAME) – empty = Xenova/multilingual-e5-large. Must match the model the database was built with.</label><input id="s_model_rag" placeholder="(default: Xenova/multilingual-e5-large)">
   <label>Model precision (RAG_DTYPE) – empty = q8</label><input id="s_dtype" placeholder="(default: q8)">
+  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">Intel GPU (DirectML) – try the GPU speed test first</option></select>
   <label>Add converted / cleaned books to the RAG database automatically (RAG_AUTO_INGEST)</label><select id="s_rag"><option value="1">on – books are searchable in Jan right away</option><option value="0">off – only Markdown (faster; build the database later)</option></select>
   <div style="margin-top:12px;display:flex;gap:8px"><button class="run" onclick="saveSet()">Save</button><button class="lnk" onclick="document.getElementById('setm').style.display='none'">Cancel</button></div>
   <p class="sub" style="margin-top:10px">Saved in panel_podesavanja.json in the MCP folder.</p></div></div></div>
@@ -940,8 +948,8 @@ async function showLog(id,n){$('mt').textContent=n;$('mb').textContent=await api
 async function showFile(a,dom){const o=dom||($('p_'+a+'_domain')||{}).value||'';$('mt').textContent=META.actions[a].name+(o?' · '+o:'');
  $('mb').textContent=await api('/api/file?action='+a+'&domain='+encodeURIComponent(o));$('mod').style.display='flex';}
 function closeM(){$('mod').style.display='none'}
-function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('setm').style.display='flex'}
-async function saveSet(){await api('/api/settings',{JAN_API_URL:$('s_url').value,JAN_MODEL:$('s_model').value,KNOWLEDGE_CODE_DOCKER:$('s_dock').value,RAG_AUTO_INGEST:$('s_rag').value,RAG_DB_PATH:$('s_db').value,RAG_MODEL_NAME:$('s_model_rag').value,RAG_DTYPE:$('s_dtype').value});$('setm').style.display='none';refresh(1)}
+function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('s_dev').value=s.RAG_DEVICE=='dml'?'dml':'cpu';$('setm').style.display='flex'}
+async function saveSet(){await api('/api/settings',{JAN_API_URL:$('s_url').value,JAN_MODEL:$('s_model').value,KNOWLEDGE_CODE_DOCKER:$('s_dock').value,RAG_AUTO_INGEST:$('s_rag').value,RAG_DB_PATH:$('s_db').value,RAG_MODEL_NAME:$('s_model_rag').value,RAG_DTYPE:$('s_dtype').value,RAG_DEVICE:$('s_dev').value});$('setm').style.display='none';refresh(1)}
 
 /* ---------- duplicates review ---------- */
 let DUP={plan:[],check:[]}, DIRTY=false;
