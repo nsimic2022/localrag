@@ -141,7 +141,14 @@ RAG_AUTO_INGEST = os.environ.get("RAG_AUTO_INGEST", "1") == "1"
 RAG_DB_PATH = Path(os.environ.get("RAG_DB_PATH", str(_dir("RAG_DB", "RAG_Baza"))))
 RAG_CACHE_DIR = Path(os.environ.get("RAG_CACHE_DIR", str(_dir("Models", "Modeli"))))
 RAG_MODEL_NAME = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")     # must be the same model the database was built with
-RAG_DTYPE = os.environ.get("RAG_DTYPE", "q8")
+def _db_dtype(db: Path, default: str = "q8") -> str:
+    """Precision the database was built with (RAG_DB/_model.json) – used when RAG_DTYPE is not set."""
+    with contextlib.suppress(Exception):
+        return json.loads((db / "_model.json").read_text(encoding="utf-8")).get("RAG_DTYPE") or default
+    return default
+
+
+RAG_DTYPE = os.environ.get("RAG_DTYPE") or _db_dtype(RAG_DB_PATH)
 RAG_NPX = os.environ.get("RAG_NPX", "")                    # full path to npx(.cmd) if it is not on PATH
 
 # ---------------------------------------------------------------------------

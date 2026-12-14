@@ -201,7 +201,8 @@ ACTIONS = {
                      when="Before building the new database.", why="Checks that the model works on this laptop and gives real numbers.",
                      stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test"]),
     "db_speed_test_gpu": dict(section="4", name="Speed test on the Intel GPU (DirectML)", duration="5–20 min",
-                     what="The same 2-book test, but the model runs on the Intel Arc GPU instead of the CPU. Compare the "
+                     what="The same 2-book test, but the model runs on the Intel Arc GPU (fp16 – GPUs are slow with int8) instead of the CPU. "
+                         "The first run downloads the fp16 model (~1.1 GB). Compare the "
                          "chunks/s with the CPU test: if the GPU is clearly faster, set ⚙ Settings → Embedding runs on → Intel GPU "
                          "before building the database.",
                      when="After the CPU speed test.", why="The CPU does ~1.5 chunks/s with this big model – the GPU may be several times faster.",
@@ -814,8 +815,8 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
   <label>Run code tests in a Docker container (KNOWLEDGE_CODE_DOCKER)</label><select id="s_dock"><option value="1">on</option><option value="0">off</option></select>
   <label>RAG database folder (RAG_DB_PATH) – empty = MCP\RAG_DB</label><input id="s_db" placeholder="(default: MCP\RAG_DB)">
   <label>Embedding model (RAG_MODEL_NAME) – empty = Xenova/multilingual-e5-large. Must match the model the database was built with.</label><input id="s_model_rag" placeholder="(default: Xenova/multilingual-e5-large)">
-  <label>Model precision (RAG_DTYPE) – empty = q8</label><input id="s_dtype" placeholder="(default: q8)">
-  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">Intel GPU (DirectML) – try the GPU speed test first</option></select>
+  <label>Model precision (RAG_DTYPE) – empty = automatic (q8 on CPU, fp16 on GPU, then whatever the database was built with)</label><input id="s_dtype" placeholder="(automatic)">
+  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">Intel GPU (DirectML, fp16) – only if the GPU speed test was faster</option></select>
   <label>Add converted / cleaned books to the RAG database automatically (RAG_AUTO_INGEST)</label><select id="s_rag"><option value="1">on – books are searchable in Jan right away</option><option value="0">off – only Markdown (faster; build the database later)</option></select>
   <div style="margin-top:12px;display:flex;gap:8px"><button class="run" onclick="saveSet()">Save</button><button class="lnk" onclick="document.getElementById('setm').style.display='none'">Cancel</button></div>
   <p class="sub" style="margin-top:10px">Saved in panel_podesavanja.json in the MCP folder.</p></div></div></div>

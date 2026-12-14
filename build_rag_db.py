@@ -31,8 +31,9 @@ sys.path.insert(0, str(MCP))
 from embedding_benchmark import Rag  # noqa: E402  (same small MCP client)
 
 MODEL = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")
-DTYPE = os.environ.get("RAG_DTYPE", "q8")
 DEVICE = "dml" if "--gpu" in sys.argv else os.environ.get("RAG_DEVICE", "cpu")   # dml = Intel/AMD GPU through DirectML
+# int8 (q8) is fastest on the CPU; GPUs (DirectML) handle int8 badly but fp16 well
+DTYPE = os.environ.get("RAG_DTYPE") or ("fp16" if DEVICE == "dml" else "q8")
 MIN_FREE_GB = float(os.environ.get("MIN_FREE_GB", "8"))
 
 

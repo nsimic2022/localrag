@@ -163,7 +163,11 @@ class RagClient:
             raise RagError(f"RAG database does not exist: {RAG_DB_PATH}")
         env = dict(os.environ, BASE_DIR=str(DOCUMENTS), DB_PATH=str(RAG_DB_PATH), CACHE_DIR=str(RAG_CACHE_DIR))
         env["MODEL_NAME"] = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")     # must be the same model the database was built with
-        env["RAG_DTYPE"] = os.environ.get("RAG_DTYPE", "q8")
+        dt = os.environ.get("RAG_DTYPE", "")
+        if not dt:                                    # the precision the database was built with
+            with contextlib.suppress(Exception):
+                dt = json.loads((RAG_DB_PATH / "_model.json").read_text(encoding="utf-8")).get("RAG_DTYPE", "")
+        env["RAG_DTYPE"] = dt or "q8"
         env["PATH"] = str(Path(cmd[0]).parent) + os.pathsep + env.get("PATH", "")
         kw = {}
         if sys.platform == "win32":
