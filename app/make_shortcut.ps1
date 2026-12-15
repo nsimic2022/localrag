@@ -1,4 +1,4 @@
-# make_shortcut.ps1 – creates the "LocalRAG" shortcut in the project folder and on the Desktop.
+# make_shortcut.ps1 - creates the "LocalRAG" shortcut in the project folder and on the Desktop.
 # Double-click Make_Shortcut.bat (next to this file), or: powershell -ExecutionPolicy Bypass -File .\make_shortcut.ps1
 $APP = $PSScriptRoot
 $ROOT = if ((Split-Path $APP -Leaf) -eq "app") { Split-Path $APP -Parent } else { $APP }
