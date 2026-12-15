@@ -8,10 +8,10 @@
 //      TRANSFORMERS_JS (path to @huggingface/transformers if it is not in ./node_modules), RERANK_OFFLINE=1.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const here = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+const here = dirname(fileURLToPath(import.meta.url));
 
 function findTransformers() {
   const c = [process.env.TRANSFORMERS_JS, join(here, "node_modules", "@huggingface", "transformers")];
