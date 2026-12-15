@@ -113,6 +113,22 @@ def _dom(p):
     return o
 
 
+def profiles() -> list:
+    d = APP / "profiles"
+    order = ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
+    names = [f.stem for f in d.glob("*.md") if f.stem.lower() != "readme"] if d.exists() else []
+    return sorted(names, key=lambda n: (order.index(n) if n in order else 99, n))
+
+
+def _prof(p) -> list:
+    v = str(p.get("profile", "") or "")
+    if not v:
+        return []
+    if v not in profiles():
+        raise ValueError(f"Unknown profile: {v!r}")
+    return ["--profile", v]
+
+
 def _topic(p, o):
     t = str(p.get("topic", ""))
     if t not in {x["id"] for x in topics(o)}:
@@ -284,13 +300,22 @@ ACTIONS = {
                      what="How many pages have cards and which changed since.", when="Any time.", why="Overview.",
                      cmd=lambda p: [PY, LEARN, "--status", _dom(p)]),
     "d_run": dict(section="7", name="Distil a domain (all steps)", duration="hours – resumable; Stop any time", vpn=True,
-                  params=["domain"],
                   confirm="Destileria reads EVERY part of every book of this domain with Qwen (many thousands of calls) and runs "
                           "the examples in Docker. It takes hours; you can stop it any time and it continues. Continue?",
-                  what="1 extract items from every chunk (repeated text skipped) · 2 merge the same item from all books · 3 run "
-                       "examples in Docker · 4 compare commands with their --help · 5 coverage audit · 6 pages · 7 Anki package.",
+                  what="1 extract items from every chunk (repeated text skipped) · 2 merge the same item from all books · 3 the model "
+                       "checks them · 4 run examples in Docker and compare with --help (tech profile) · 5 coverage audit · 6 links "
+                       "(what to learn first) · 7 pages in learning order + map · 8 Anki package. Profile: automatic by folder "
+                       "name (Forex → trading) or choose one; it is remembered for the domain.",
                   when="Any time (does not need the RAG database).", why="Clear, exact, checked knowledge without repetition – for learning.",
-                  cmd=lambda p: [PY, DISTILL, "--run", _dom(p)],
+                  params=["domain", "profile"],
+                  cmd=lambda p: [PY, DISTILL, "--run", _dom(p)] + _prof(p),
+                  file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/000_Index.md"),
+    "d_try": dict(section="7", name="Try Destileria on a sample (200 chunks)", duration="20–60 min", vpn=True,
+                  params=["domain", "profile"],
+                  what="Reads only 200 chunks spread over all books of the domain, then merges, checks, links and writes the pages "
+                       "and cards – to see what the profile produces before the full run. The full run later continues from here.",
+                  when="Before the first full run of a domain, or after editing its profile.", why="See the result in minutes, not days.",
+                  cmd=lambda p: [PY, DISTILL, "--run", _dom(p), "--sample", "200"] + _prof(p),
                   file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/000_Index.md"),
     "d_status": dict(section="7", name="Destileria status", duration="seconds", params=["domain"],
                      what="How many chunks are read, how many items, how many examples ran, audit coverage.", when="Any time.",
@@ -705,7 +730,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/meta":
             acts = {k: {kk: vv for kk, vv in a.items() if kk not in ("cmd", "file_fn")} | {"has_file": bool(a.get("file") or a.get("file_fn"))}
                     for k, a in ACTIONS.items()}
-            return self._send(200, {"sections": SECTIONS, "actions": acts, "domains": domains(), "mcp": str(MCP)})
+            return self._send(200, {"sections": SECTIONS, "actions": acts, "domains": domains(), "profiles": profiles(),
+                                    "mcp": str(MCP)})
         if u.path == "/api/status":
             return self._send(200, status(q.get("refresh") == "1"))
         if u.path == "/api/topics":
@@ -932,6 +958,7 @@ async function build(){
    if(ps.includes('domain'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain');
    if(ps.includes('domain_opt'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain',true);
    if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_topic" style="max-width:320px"></select>`;
+   if(ps.includes('profile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_profile"><option value="">automatic (by folder name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
    if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
    const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`:`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
    h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">LLM</span>':''}</div>
@@ -944,7 +971,7 @@ async function build(){
 }
 async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
  $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
-function params(id){const p={};for(const k of ['domain','topic','count']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
+function params(id){const p={};for(const k of ['domain','topic','count','profile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
 async function run(id){const a=META.actions[id];
  if(a.vpn && ST && !ST.qwen && !confirm('The LLM server does not respond (server off / VPN?). The job will run without Qwen or fail. Run anyway?'))return;
  if(a.confirm && !confirm(a.confirm))return;

@@ -27,7 +27,7 @@ LocalRAG works through them for you:
 | **Search** | A local vector database ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag), LanceDB, `multilingual-e5-large`) that your assistant searches over MCP. Hybrid (meaning + exact words) search, re-ordered by a local multilingual reranker (bge-reranker-v2-m3) or the LLM. |
 | **Encyclopedia** | One merged page per topic built from all books, with code examples run in a sandbox. |
 | **Learn** | Export a domain to JSON, SQLite or one Markdown file, plus Anki decks with syntax-highlighted code cards. |
-| **Destileria** | Goes through every chunk of every book once. Each command, option or idea is kept once, confirmations and sources are counted, new details are merged in, and examples are tested in Docker. Coverage is measured. The result is a clean reference and a deck of cards. |
+| **Destileria** | Profiles for tech, trading, fitness, philosophy, psychology and general books decide what counts as knowledge. Goes through every chunk of every book once. Each command, option or idea is kept once, confirmations and sources are counted, new details are merged in, and examples are tested in Docker. Coverage is measured. Items are linked (needs first, alternative, replaced by), so pages and cards follow a learning path, with a map of the domain. The result is a clean reference and a deck of cards. |
 
 Everything except the LLM runs on a normal laptop CPU, and no GPU is needed. The LLM can be any OpenAI-compatible server: Jan, llama.cpp, vLLM, Ollama or LM Studio, locally or on your own server. Conversion, cleanup, embeddings and search work without it.
 
@@ -169,7 +169,6 @@ LocalRAG is a tool for working with books **you own or are licensed to use**. Do
 
 ## Roadmap
 
-- Domain profiles and links between distilled items (prerequisites, alternatives, replaced-by) → learning order and a domain map.
 - Measured reliability: share of claims in the encyclopedia and Destileria output that are confirmed by the books.
 - A packaged portable release (zip with embedded Python).
 - macOS testing.

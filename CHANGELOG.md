@@ -9,7 +9,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Panel step 8: *Download the local reranker*, *Test the reranker*, *Tune search* (keyword weight × rerankers, measured on your books).
 - Benchmark: `--rerankers local,llm` and `--weights` options, seconds per search in the report.
 
+- **Destileria profiles** (`app/profiles/`): tech, trading, fitness, philosophy, psychology, general – item kinds, what to ask the text, extra rules per role, what a good example is, whether examples run in Docker. Chosen by folder name, or `--profile` / panel menu (remembered per domain).
+- **Links between items** (new LINKS step): requires, alternative_to, replaced_by, part_of, see_also. Pages, index and Anki cards follow a **learning path** (prerequisites first); `map.md` draws the domain as a Mermaid diagram.
+- `--sample N` and the panel button *Try Destileria on a sample* for a quick trial run; `--profiles` lists profiles and domains.
+
 ### Changed
+- `destileria_rules.md` is domain-neutral; tech-specific rules moved to `profiles/tech.md`.
 - `rerank_qwen.py` is now a thin wrapper around `rerank.py` (old Jan settings keep working).
 
 ## [0.1.0] – 2026-12-15

@@ -60,6 +60,7 @@ def test_meta_and_status(panel):
     base, _ = panel
     meta = _get(base + "/api/meta")
     assert "Python" in meta["domains"] and "pending" in meta["actions"]
+    assert "trading" in meta["profiles"] and "profile" in meta["actions"]["d_try"]["params"]
     st = _get(base + "/api/status")
     assert st["md_total"] == 1
 

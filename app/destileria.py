@@ -17,20 +17,28 @@ Unlike the encyclopedia (topic map → best 40 passages per topic), Destileria r
               book mentions are added, marked "from the documentation".
   5 COVERAGE  every chunk has a status (extracted / duplicate / no knowledge); a random sample of read chunks is
               checked again: "is everything from this text in the knowledge base?" – what was missed is added.
-  6 WRITE     sections + topics → clean pages (Documents\\_Destileria\\<domain>\\pages\\) + 000_Index.md
-  7 CARDS     one card per item (question → answer + example as a picture + real output) → Anki package
+  6 LINKS     items are connected: requires / alternative_to / replaced_by / part_of / see_also
+  7 WRITE     sections + topics → clean pages in LEARNING ORDER (prerequisites first) + 000_Index.md + map.md
+  8 CARDS     one card per item (question → answer + example as a picture + real output) → Anki package
 
   py destileria.py --run Linux            all steps; resumable – Ctrl+C any time, the next run continues
   py destileria.py --status Linux
-  py destileria.py --step extract|merge|verify|docs|coverage|write|cards Linux     one step only
+  py destileria.py --step extract|merge|review|verify|docs|coverage|links|write|cards Linux     one step only
+  py destileria.py --run Forex --sample 200      try it: read only 200 new chunks, then all other steps
+  py destileria.py --run Forex --profile trading  choose the profile (remembered for the domain)
+  py destileria.py --profiles             list profiles and which domain uses which
   py destileria.py --build-image          Docker image for bash examples (destileria-bash)
 
-Roles and rules for Qwen (EXTRACTOR, MERGER, REVIEWER, AUDITOR) are in destileria_rules.md – edit it to change
-how knowledge is chosen and written. The EXTRACTOR always sees what the base already has, so it only writes what is
+PROFILES (app\\profiles\\*.md): one per kind of domain – tech, trading, fitness, philosophy, psychology, general.
+A profile says which kinds of items exist, what the extractor asks the text, extra rules per role, what a good example
+is, and whether examples are run in Docker (tech only). Chosen automatically by the folder name of the domain.
+
+Roles and rules for the LLM (EXTRACTOR, MERGER, REVIEWER, LINKER, TESTER, AUDITOR) are in destileria_rules.md
+(all domains) + the profile file – edit them to change how knowledge is chosen and written. The EXTRACTOR always sees what the base already has, so it only writes what is
 new: same fact → "confirmed" (+1 book), extra detail → added to that item, otherwise a new item.
 
 Everything is in Documents\\_Destileria\\<domain>\\ : items.json (the knowledge base), ledger.jsonl (status of every
-chunk), pages\\, _cards\\, Linux_destileria.apkg, review.md (what needs your decision), report.md.
+chunk), pages\\, _cards\\, Linux_destileria.apkg, review.md (what needs your decision), map.md, profile.json.
 Settings (env): DISTILL_PARALLEL (8 Qwen calls at once), DISTILL_LANGUAGE (English), DISTILL_AUDIT_PCT (5),
 DISTILL_CHUNK_CHARS (3500), DISTILL_BASH_IMAGE (destileria-bash).
 """
@@ -73,17 +81,87 @@ SKETCH = 64
 
 _lock = threading.RLock()
 RULES_FILE = MCP / "destileria_rules.md"
+PROFILES_DIR = MCP / "profiles"
+PROFILE_ORDER = ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
+SAMPLE = 0                 # --sample N: read only N new chunks in this run (a quick trial)
+
+
+def _sections(text: str) -> Dict[str, str]:
+    return dict((m.group(1).strip().upper(), m.group(2).strip())
+                for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.S | re.M))
+
+
+def list_profiles() -> List[str]:
+    names = [p.stem for p in PROFILES_DIR.glob("*.md") if p.stem.lower() != "readme"] if PROFILES_DIR.exists() else []
+    return sorted(names, key=lambda n: (PROFILE_ORDER.index(n) if n in PROFILE_ORDER else 99, n))
+
+
+def load_profile(name: str) -> dict:
+    f = PROFILES_DIR / f"{name}.md"
+    t = f.read_text(encoding="utf-8") if f.exists() else ""
+    sec = _sections(t)
+    settings = {}
+    for ln in sec.get("SETTINGS", "").splitlines():
+        m = re.match(r"^\s*([a-z_]+)\s*:\s*(.*)$", ln)
+        if m:
+            settings[m.group(1)] = re.sub(r"\s+#.*$", "", m.group(2)).strip()
+    title = (re.search(r"^# (.+)$", t, re.M) or [None, name])[1]
+    return {"name": name, "title": title.strip(), "settings": settings, "sections": sec,
+            "kinds": [k.strip() for k in settings.get("kinds", "").split(",") if k.strip()]
+            or ["term", "concept", "fact", "principle", "method", "procedure", "tip", "warning"],
+            "match": [k.strip().lower() for k in settings.get("match", "").split(",") if k.strip()]}
+
+
+def _name_words(name: str) -> List[str]:
+    s = re.sub(r"([a-z])([A-Z])", r"\1 \2", name)
+    return [w for w in re.split(r"[^A-Za-z0-9]+", s.lower()) if w]
+
+
+def match_profile(domain: str) -> str:
+    """Profile chosen by the folder name: most matching words wins, ties go to the earlier profile."""
+    words = set(_name_words(domain)) | {re.sub(r"[^a-z0-9]", "", domain.lower())}      # "DevOps" → dev, ops, devops
+    best, score = "general", 0
+    for n in list_profiles():
+        m = set(load_profile(n)["match"])
+        sc = sum(1 for w in words if w in m)
+        if sc > score:
+            best, score = n, sc
+    return best
+
+
+def profile_for(domain: str, override: str = "") -> str:
+    f = root(domain) / "profile.json"
+    if override:
+        if override not in list_profiles():
+            raise SystemExit(f"❌ unknown profile '{override}' – known: {', '.join(list_profiles())}")
+        _atomic_write(f, json.dumps({"profile": override}))
+        return override
+    with contextlib.suppress(Exception):
+        saved = json.loads(f.read_text(encoding="utf-8")).get("profile", "")
+        if saved in list_profiles():
+            return saved
+    return match_profile(domain)
+
+
+P = load_profile("tech")               # the profile of the domain being distilled (set by use_profile)
+
+
+def use_profile(name: str) -> dict:
+    global P, _KIND_ORDER
+    P = load_profile(name)
+    _KIND_ORDER = {k: i for i, k in enumerate(P["kinds"])}
+    return P
 
 
 def rules(role: str) -> str:
-    """General rules + the rules of one role, from destileria_rules.md (editable by the user)."""
+    """General rules + rules of one role (destileria_rules.md) + the same headings from the profile."""
     try:
-        t = RULES_FILE.read_text(encoding="utf-8")
+        g = _sections(RULES_FILE.read_text(encoding="utf-8"))
     except Exception:
-        return ""
-    parts = dict((m.group(1).strip().upper(), m.group(2).strip())
-                 for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", t, re.S | re.M))
-    return (parts.get("RULES", "") + "\n\n" + parts.get(f"ROLE: {role.upper()}", "")).strip()
+        g = {}
+    p = P["sections"]
+    parts = [g.get("RULES", ""), p.get("RULES", ""), g.get(f"ROLE: {role.upper()}", ""), p.get(f"ROLE: {role.upper()}", "")]
+    return "\n\n".join(x for x in parts if x).strip()
 
 
 def say(*a):
@@ -220,26 +298,23 @@ class DupIndex:
 # ===================================================================
 
 def _extract_system(domain: str) -> str:
-    return f"""ROLE: EXTRACTOR for a knowledge base about "{domain}".
+    st_ = P["settings"]
+    return f"""ROLE: EXTRACTOR for a knowledge base about "{domain}" ({P['title']}).
 {rules("EXTRACTOR")}
 
-You distil technical books about "{domain}" into atomic knowledge items for flash cards.
-From the TEXT list every piece of real, reusable knowledge it teaches:
-commands, their options, functions/methods, syntax, configuration settings, concepts, procedures, tips, warnings.
+You distil books about "{domain}" into atomic knowledge items for flash cards.
+While reading, ask: {st_.get('questions') or 'Which knowledge does the text teach, exactly, and with which limits?'}
 
 Rules:
 - Only what the text really says. Do not add knowledge from elsewhere.
-- One fact per item. A command with 5 options = 1 item for the command + 1 item per option.
-- key (English, lower case, canonical, used to merge the same item from different books):
-    command: "ls"   option: "ls -l"  (short form if it exists, else "ls --long-name")   combined usage: "ls -ld"
-    python: "str.split", "list comprehension", "dataclasses.dataclass"   config: "sshd_config permitrootlogin"
-    concept: "concept: inode"   procedure: "how: create a swap file"   tip/warning: "tip: <few words>"
-- kind: command | option | function | syntax | config | concept | procedure | tip | warning
-- topic: short English topic name, e.g. "Listing files", "Permissions", "String methods".
-- question: a direct flash-card question ("How do you show details of a directory itself, not its contents?").
-- answer: short and exact, max 50 words, in {LANGUAGE}. Code and command names stay as they are.
-- example: the best concrete example from the text: {{"lang": "bash|python|sql|yaml|text|…", "code": "…"}};
-  use <placeholders> like <folder>, <file>, <user> for values the reader chooses. null if the text has none.
+- One piece of knowledge per item.
+- key (English, lower case, canonical, used to merge the same item from different books): {st_.get('keys') or '"concept: <name>"'}
+- kind: {" | ".join(P["kinds"])}
+- topic: short English topic name (a chapter-sized subject).
+- question: a direct flash-card question that tests understanding.
+- answer: short and exact, max 50 words, in {LANGUAGE}. Names, code and formulas stay as they are.
+- example: {st_.get('example') or 'a short concrete example from the text, as {"lang": "text", "code": "…"}'};
+  use <placeholders> for values the reader chooses. null if the text has none.
 - outdated: true if the text itself says this is old/deprecated (then say what replaces it in the answer).
 - Skip: stories, marketing, the book's own setup, exercises without the answer, tables of contents.
 You also get ALREADY IN THE BASE: items with their key and current answer.
@@ -372,6 +447,11 @@ def step_extract(st: State) -> None:
             todo.append(c)
     print(file=sys.stderr)
     say(f"   {total} chunks · done in earlier runs {already} · repeated text skipped now {n_dup} · to read now: {len(todo)}")
+    if SAMPLE and len(todo) > SAMPLE:
+        # a trial: spread the sample over all books (every k-th chunk), the rest is read by a later run
+        k = len(todo) / SAMPLE
+        todo = [todo[int(i * k)] for i in range(SAMPLE)]
+        say(f"   🧪 sample run: reading {len(todo)} chunks spread over all books (the rest in a later run without --sample)")
     if not todo:
         credit_duplicates(st)
         return
@@ -455,7 +535,8 @@ def credit_duplicates(st: State) -> None:
 #  2 MERGE – variants of the same item -> one exact answer
 # ===================================================================
 
-MERGE_SYSTEM = f"""ROLE: MERGER.
+def merge_system() -> str:
+    return f"""ROLE: MERGER.
 {rules("MERGER")}
 
 You merge several descriptions of ONE knowledge item (from different books) into one flash card.
@@ -471,11 +552,12 @@ def step_merge(st: State) -> None:
     if not todo:
         return
     t0 = time.time()
+    system = merge_system()
 
     def work(it):
         v = "\n".join(f"- ({x.get('year') or '?'}) {x['answer']}" for x in it["variants"])
         newest = max([s.get("year") or 0 for s in it["sources"]] or [0])
-        return it, K.llm_json(MERGE_SYSTEM, f"ITEM: {it['key']}\nCURRENT ({newest or '?'}): Q: {it['question']}\nA: {it['answer']}\n"
+        return it, K.llm_json(system, f"ITEM: {it['key']}\nCURRENT ({newest or '?'}): Q: {it['question']}\nA: {it['answer']}\n"
                                             f"OTHER BOOKS:\n{v}", max_tokens=1200)
     done = 0
     with ThreadPoolExecutor(PARALLEL) as ex:
@@ -507,7 +589,8 @@ def step_merge(st: State) -> None:
 #  REVIEW – Qwen checks every item against its own knowledge (flags, never rewrites)
 # ===================================================================
 
-REVIEW_SYSTEM = f"""ROLE: REVIEWER.
+def review_system() -> str:
+    return f"""ROLE: REVIEWER.
 {rules("REVIEWER")}
 
 Answer ONLY with JSON: {{"checks": [{{"key": "…", "verdict": "ok|wrong|outdated|incomplete|unsure",
@@ -524,12 +607,13 @@ def step_review(st: State) -> None:
     if not todo:
         return
     batches = [todo[i:i + 15] for i in range(0, len(todo), 15)]
+    system = review_system()
 
     def work(b):
         txt = "\n\n".join(f"KEY: {it['key']}\nQ: {it['question']}\nA: {it['answer']}"
                            + (f"\nEXAMPLE ({it['examples'][0].get('lang', '')}):\n{it['examples'][0]['code']}" if it["examples"] else "")
                            for it in b)
-        return b, K.llm_json(REVIEW_SYSTEM, f"DOMAIN: {st.domain}\n\nITEMS:\n{txt}", max_tokens=5000)
+        return b, K.llm_json(system, f"DOMAIN: {st.domain}\n\nITEMS:\n{txt}", max_tokens=5000)
     t0, n, bad = time.time(), 0, 0
     with ThreadPoolExecutor(PARALLEL) as ex:
         for f in as_completed([ex.submit(work, b) for b in batches]):
@@ -600,7 +684,8 @@ def _fill_placeholders(code: str) -> Tuple[Optional[str], List[str]]:
     return (None if unknown else out), unknown
 
 
-TESTER_SYSTEM = f"""ROLE: TESTER.
+def tester_system() -> str:
+    return f"""ROLE: TESTER.
 {rules("TESTER")}
 
 Answer ONLY with JSON: {{"case": "needs_setup" | "example_wrong",
@@ -674,6 +759,9 @@ def run_python(code: str) -> Tuple[str, str]:
 
 
 def step_verify(st: State) -> None:
+    if P["settings"].get("verify", "none") != "docker":
+        say(f"   (profile {P['name']}: examples are not run – checked by the REVIEWER instead)")
+        return
     if not _docker_ok():
         say("⚠ verify: Docker is not running – examples are not checked now (run again later).")
         return
@@ -698,7 +786,7 @@ def step_verify(st: State) -> None:
         if stt == "error" and lang in _BASH_LANGS:
             # TESTER: does the example only need a prepared state, or is it wrong?
             with contextlib.suppress(Exception):
-                t = K.llm_json(TESTER_SYSTEM, f"ITEM: {it['key']}\nEXAMPLE:\n{ex['code']}\n\nOUTPUT/ERROR:\n{out[-1200:]}",
+                t = K.llm_json(tester_system(), f"ITEM: {it['key']}\nEXAMPLE:\n{ex['code']}\n\nOUTPUT/ERROR:\n{out[-1200:]}",
                                max_tokens=1500)
                 if t.get("case") == "needs_setup" and (t.get("setup") or t.get("values")):
                     s2, o2 = run_bash(ex["code"], str(t.get("setup") or ""), t.get("values") or {})
@@ -753,6 +841,9 @@ def _help_options(help_text: str) -> List[str]:
 
 
 def step_docs(st: State) -> None:
+    if P["settings"].get("docs", "none") != "help":
+        say(f"   (profile {P['name']}: no --help documentation to compare)")
+        return
     if not (_docker_ok() and _image_ok(BASH_IMAGE)):
         say("⚠ docs: needs Docker + the destileria-bash image – skipped for now")
         return
@@ -802,7 +893,8 @@ def step_docs(st: State) -> None:
 #  5 COVERAGE – ledger + random audit
 # ===================================================================
 
-AUDIT_SYSTEM = f"""ROLE: AUDITOR.
+def audit_system() -> str:
+    return f"""ROLE: AUDITOR.
 {rules("AUDITOR")}
 
 You check a knowledge base for completeness. You get a TEXT from a book and the KEYS of knowledge items
@@ -840,7 +932,7 @@ def step_coverage(st: State) -> dict:
             for key in keys_index.get(w, ()):
                 near[key] += 1
         keys = list(dict.fromkeys(list(r.get("items", [])) + [x for x, _ in near.most_common(120)]))
-        return r, K.llm_json(AUDIT_SYSTEM, f"KEYS ALREADY IN THE BASE:\n{', '.join(keys[:200])}\n\nTEXT:\n{c['text']}", max_tokens=4000)
+        return r, K.llm_json(audit_system(), f"KEYS ALREADY IN THE BASE:\n{', '.join(keys[:200])}\n\nTEXT:\n{c['text']}", max_tokens=4000)
     missed_chunks, added = 0, 0
     with ThreadPoolExecutor(PARALLEL) as ex:
         for n, f in enumerate(as_completed([ex.submit(work, r) for r in sample]), 1):
@@ -874,7 +966,132 @@ def step_coverage(st: State) -> dict:
 
 
 # ===================================================================
-#  6 WRITE – sections, topics, pages
+#  LINKS – requires / alternative_to / replaced_by / part_of / see_also
+# ===================================================================
+
+LINK_TYPES = ["requires", "alternative_to", "replaced_by", "part_of", "see_also"]
+LINK_LABEL = {"requires": "Needs first", "alternative_to": "Alternative", "replaced_by": "Replaced by",
+              "part_of": "Part of", "see_also": "See also"}
+
+
+def linker_system() -> str:
+    return f"""ROLE: LINKER.
+{rules("LINKER")}
+
+You get the ITEMS OF ONE TOPIC and OTHER ITEMS of the same knowledge base (key: question).
+For every item of the topic give its important relations to other items (from either list, never to itself).
+Answer ONLY with JSON: {{"links": [{{"from": "<key of a topic item>", "type": "{'|'.join(LINK_TYPES)}", "to": "<key>"}}]}}"""
+
+
+def _topic_sig(its: List[dict]) -> str:
+    return hashlib.sha1("|".join(sorted(it["key"] for it in its)).encode()).hexdigest()[:12]
+
+
+def step_links(st: State) -> None:
+    by_topic: Dict[str, List[dict]] = defaultdict(list)
+    for it in st.items.values():
+        by_topic[it["topic"]].append(it)
+    done_f = st.dir / "links_done.json"
+    done = json.loads(done_f.read_text(encoding="utf-8")) if done_f.exists() else {}
+    todo = [(t, its) for t, its in by_topic.items() if done.get(t) != _topic_sig(its)]
+    say(f"🕸 links: {len(todo)} topics to connect (what to learn first, alternatives, replaced, part of)")
+    if not todo:
+        return
+    kidx = KeyIndex(st)
+    system = linker_system()
+
+    def work(job):
+        t, its = job
+        its = its[:60]
+        mine = {it["key"] for it in its}
+        text = " ".join(it["key"] + " " + it["question"] + " " + it["answer"] for it in its)
+        others = [ln for ln in kidx.related(text, n=120, chars=9000).splitlines() if ln[2:].split(":", 1)[0] not in mine]
+        lst = "\n".join(f"- {it['key']}: {it['question'][:140]}" for it in its)
+        return job, K.llm_json(system, f"TOPIC: {t}\n\nITEMS OF THE TOPIC:\n{lst}\n\nOTHER ITEMS:\n" + "\n".join(others[:120]),
+                               max_tokens=5000)
+    t0, n, added = time.time(), 0, 0
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        for f in as_completed([ex.submit(work, j) for j in todo]):
+            n += 1
+            with contextlib.suppress(Exception):
+                (t, its), data = f.result()
+                with _lock:
+                    for it in its:
+                        it["links"] = []
+                    for ln in (data.get("links", []) if isinstance(data, dict) else []):
+                        if not isinstance(ln, dict):
+                            continue
+                        a, b, ty = norm_key(ln.get("from")), norm_key(ln.get("to")), str(ln.get("type", "")).lower()
+                        if a in st.items and b in st.items and a != b and ty in LINK_TYPES and st.items[a]["topic"] == t:
+                            lk = st.items[a].setdefault("links", [])
+                            if {"type": ty, "to": b} not in lk and len(lk) < 6:
+                                lk.append({"type": ty, "to": b})
+                                added += 1
+                    done[t] = _topic_sig(its)
+                    _atomic_write(done_f, json.dumps(done, ensure_ascii=False))
+                st.save()
+            status_line(f"[{n}/{len(todo)}] links · {added} relations · {n / max(time.time() - t0, 1) * 60:.0f} topics/min")
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ links: {added} relations")
+
+
+def _toposort(nodes: List[str], edges: Dict[str, set], tie) -> List[str]:
+    """Prerequisites first. edges[b] = {a, …} means a must come before b. Cycles are broken by the tie order."""
+    need = {n: {a for a in edges.get(n, set()) if a in nodes and a != n} for n in nodes}
+    out, left = [], set(nodes)
+    while left:
+        free = [n for n in left if not (need[n] & left)]
+        pick = min(free or left, key=lambda n: (len(need[n] & left), tie(n)))
+        out.append(pick)
+        left.discard(pick)
+    return out
+
+
+def learning_order(st: State, mp: Dict[str, Tuple[str, str]]) -> List[Tuple[str, str]]:
+    """(section, topic) in learning order: a topic comes after the topics its items need."""
+    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items()}
+    edges: Dict[Tuple[str, str], set] = defaultdict(set)
+    for k, it in st.items.items():
+        for lk in it.get("links", []):
+            if lk["type"] == "requires" and lk["to"] in place and place[lk["to"]] != place[k]:
+                edges[place[k]].add(place[lk["to"]])
+            if lk["type"] == "part_of" and lk["to"] in place and place[lk["to"]] != place[k]:
+                edges[place[k]].add(place[lk["to"]])
+    nodes = sorted(set(place.values()))
+    size = Counter(place.values())
+    return _toposort(nodes, edges, lambda n: (-size[n], n))
+
+
+def write_map(st: State, order: List[Tuple[str, str]], files: Dict[Tuple[str, str], str], mp) -> None:
+    """map.md – the domain as a diagram (Mermaid): sections, topics, and which topic needs which."""
+    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items()}
+    w: Counter = Counter()
+    for k, it in st.items.items():
+        for lk in it.get("links", []):
+            if lk["type"] == "requires" and lk["to"] in place and place[lk["to"]] != place[k]:
+                w[(place[lk["to"]], place[k])] += 1
+    top = order[:80]
+    ids = {t: f"t{i}" for i, t in enumerate(top)}
+    L = [f"# {st.domain} – map", "", "Arrows: *topic A → topic B* = B needs things from A first. (n) = place in the learning path.", "",
+         "```mermaid", "flowchart LR"]
+    by_sec: Dict[str, List[Tuple[str, str]]] = defaultdict(list)
+    for t in top:
+        by_sec[t[0]].append(t)
+    for si, (sec, ts) in enumerate(sorted(by_sec.items())):
+        L.append(f'  subgraph s{si}["{sec.replace(chr(34), "")}"]')
+        for t in ts:
+            L.append(f'    {ids[t]}["{t[1].replace(chr(34), "")} ({order.index(t) + 1})"]')
+        L.append("  end")
+    for (a, b), n in w.most_common(160):
+        if a in ids and b in ids:
+            L.append(f"  {ids[a]} --> {ids[b]}")
+    L += ["```", ""]
+    _atomic_write(st.dir / "map.md", "\n".join(L))
+
+
+# ===================================================================
+#  7 WRITE – sections, topics, pages
 # ===================================================================
 
 ORG_SYSTEM = """You organise topic names of a knowledge base into a clean structure.
@@ -917,6 +1134,15 @@ def _best_run(it: dict) -> Optional[dict]:
     return ok[0] if ok else None
 
 
+def _item_order(its: List[dict]) -> List[dict]:
+    """Inside a topic: what an item needs comes before it; otherwise by kind, then name."""
+    keys = [it["key"] for it in its]
+    by = {it["key"]: it for it in its}
+    edges = {it["key"]: {lk["to"] for lk in it.get("links", []) if lk["type"] in ("requires", "part_of")} for it in its}
+    order = _toposort(keys, edges, lambda k: (_KIND_ORDER.get(by[k]["kind"], 99), k))
+    return [by[k] for k in order]
+
+
 def step_write(st: State) -> Dict[str, Tuple[str, str]]:
     mp = organise(st)
     pages = st.dir / "pages"
@@ -928,48 +1154,62 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
     for it in st.items.values():
         sec, top = mp.get(it["topic"], ("Other", it["topic"]))
         tree[sec][top].append(it)
+    order = learning_order(st, mp)
+    files = {t: f"{n:03d}_{_slug(t[1])}.md" for n, t in enumerate(order, 1)}
+    page_of = {it["key"]: files[mp.get(it["topic"], ("Other", it["topic"]))] for it in st.items.values()}
+    for (sec, top), fn in files.items():
+        its = _item_order(tree[sec][top])
+        L = [f"# {top}", "", f"_{sec} · {len(its)} items · step {order.index((sec, top)) + 1} of {len(order)} in the learning path_", ""]
+        for it in its:
+            books_n = len({s["book"] for s in it["sources"]})
+            badge = []
+            if it["origin"] == "docs":
+                badge.append("from the documentation")
+            else:
+                badge.append(f"{books_n} book{'s' if books_n != 1 else ''}")
+            if it.get("outdated"):
+                badge.append("⚠ outdated")
+            run = _best_run(it)
+            if run:
+                badge.append("✅ example ran")
+            if "doubt" in it["flags"]:
+                badge.append(f"⚠ check: {it.get('review', {}).get('problem', '')[:120]}")
+            L += [f"### `{it['key']}`", "", f"**{it['question']}**", "", it["answer"], ""]
+            if it.get("outdated_note"):
+                L += [f"> ⚠ {it['outdated_note']}", ""]
+            for ex in it["examples"][:2]:
+                L += [f"```{ex.get('lang') or ''}", ex["code"].rstrip(), "```", ""]
+            if run and run.get("setup"):
+                L += [f"<sub>tested after: `{run['setup'].strip()[:150]}`</sub>", ""]
+            if run and run["output"].strip():
+                L += ["Output:", "", "```text", "\n".join(run["output"].splitlines()[:15]), "```", ""]
+            if it.get("book_error"):
+                L += [f"> ✏ corrected – a book had: {it['book_error'][:200]}", ""]
+            rel = defaultdict(list)
+            for lk in it.get("links", []):
+                if lk["to"] in page_of:
+                    tgt = page_of[lk["to"]]
+                    rel[lk["type"]].append(f"[`{lk['to']}`]({tgt})" if tgt != fn else f"`{lk['to']}`")
+            if rel:
+                L += [" · ".join(f"**{LINK_LABEL[t]}:** " + ", ".join(rel[t]) for t in LINK_TYPES if rel.get(t)), ""]
+            L += [f"<sub>{' · '.join(badge)}</sub>", ""]
+        _atomic_write(pages / fn, "\n".join(L))
     index = [f"# {st.domain} – Destileria", "",
-             f"_{len(st.items)} knowledge items from {len(books(st.domain))} books · {datetime.now():%Y-%m-%d}_", ""]
-    n = 0
+             f"_{len(st.items)} knowledge items from {len(books(st.domain))} books · profile **{P['name']}** · "
+             f"{datetime.now():%Y-%m-%d}_ · [map](map.md)", "", "## Learning path", "",
+             "Topics in the order to learn them – what a topic needs comes before it.", ""]
+    for n, t in enumerate(order, 1):
+        index.append(f"{n}. [{t[1]}](pages/{files[t]}) – {len(tree[t[0]][t[1]])} · _{t[0]}_")
+    index += ["", "## By section", ""]
     for sec in sorted(tree):
-        index += [f"## {sec}", ""]
-        for top in sorted(tree[sec]):
-            n += 1
-            its = sorted(tree[sec][top], key=lambda x: (_KIND_ORDER.get(x["kind"], 9), x["key"]))
-            fn = f"{n:03d}_{_slug(top)}.md"
-            L = [f"# {top}", "", f"_{sec} · {len(its)} items_", ""]
-            for it in its:
-                books_n = len({s["book"] for s in it["sources"]})
-                badge = []
-                if it["origin"] == "docs":
-                    badge.append("from the documentation")
-                else:
-                    badge.append(f"{books_n} book{'s' if books_n != 1 else ''}")
-                if it.get("outdated"):
-                    badge.append("⚠ outdated")
-                run = _best_run(it)
-                if run:
-                    badge.append("✅ example ran")
-                if "doubt" in it["flags"]:
-                    badge.append(f"⚠ check: {it.get('review', {}).get('problem', '')[:120]}")
-                L += [f"### `{it['key']}`", "", f"**{it['question']}**", "", it["answer"], ""]
-                if it.get("outdated_note"):
-                    L += [f"> ⚠ {it['outdated_note']}", ""]
-                for ex in it["examples"][:2]:
-                    L += [f"```{ex.get('lang') or ''}", ex["code"].rstrip(), "```", ""]
-                if run and run.get("setup"):
-                    L += [f"<sub>tested after: `{run['setup'].strip()[:150]}`</sub>", ""]
-                if run and run["output"].strip():
-                    L += ["Output:", "", "```text", "\n".join(run["output"].splitlines()[:15]), "```", ""]
-                if it.get("book_error"):
-                    L += [f"> ✏ corrected – a book had: {it['book_error'][:200]}", ""]
-                L += [f"<sub>{' · '.join(badge)}</sub>", ""]
-            _atomic_write(pages / fn, "\n".join(L))
-            index.append(f"- [{top}](pages/{fn}) – {len(its)}")
+        index += [f"### {sec}", ""]
+        for top in sorted(tree[sec], key=lambda x: order.index((sec, x))):
+            index.append(f"- [{top}](pages/{files[(sec, top)]}) – {len(tree[sec][top])}")
         index.append("")
     _atomic_write(st.dir / "000_Index.md", "\n".join(index))
+    write_map(st, order, files, mp)
     review(st)
-    say(f"   ✅ write: {n} topic pages in {len(tree)} sections → {st.dir / '000_Index.md'}")
+    say(f"   ✅ write: {len(order)} topic pages in {len(tree)} sections, in learning order → {st.dir / '000_Index.md'} · map.md")
     return mp
 
 
@@ -1012,9 +1252,16 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
         shutil.rmtree(cd)
     cd.mkdir(parents=True)
     per: Dict[str, dict] = {}
+    order = learning_order(st, mp)
+    rank = {t: n for n, t in enumerate(order, 1)}
+    by_topic: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
     for it in st.items.values():
+        by_topic[mp.get(it["topic"], ("Other", it["topic"]))].append(it)
+    for it in [x for t in order for x in _item_order(by_topic[t])]:
         sec, top = mp.get(it["topic"], ("Other", it["topic"]))
-        d = per.setdefault(top, {"id": _slug(top), "topic": top, "section": sec, "cards": []})
+        # id stays the topic slug (Anki keeps the review history by it); the file name carries the learning order
+        d = per.setdefault(top, {"id": _slug(top), "file": f"{rank.get((sec, top), 999):03d}_{_slug(top)}",
+                                 "topic": top, "section": sec, "cards": []})
         back = it["answer"]
         if it.get("outdated_note"):
             back += f"\n\n⚠ {it['outdated_note']}"
@@ -1029,7 +1276,7 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
             d["cards"].append({"type": "code", "front": run["code"], "back": run["output"],
                                "lang": "bash" if run["lang"] in _BASH_LANGS else "python"})
     for d in per.values():
-        _atomic_write(cd / f"{d['id']}.json", json.dumps(d, ensure_ascii=False, indent=1))
+        _atomic_write(cd / f"{d['file']}.json", json.dumps(d, ensure_ascii=False, indent=1))
     return learn.build_anki(st.domain, cards_dir=cd, out_dir=st.dir, deck_root="Destileria", secs={},
                             apkg_name=f"{st.domain}_destileria.apkg")
 
@@ -1038,19 +1285,34 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
 #  status, image, CLI
 # ===================================================================
 
+def profiles_report() -> str:
+    L = ["Profiles (app\\profiles\\*.md):"]
+    for n in list_profiles():
+        L.append(f"  {n:<11} {load_profile(n)['title']}")
+    doms = sorted(p.name for p in DOCS.iterdir() if p.is_dir() and not p.name.startswith("_")) if DOCS.exists() else []
+    if doms:
+        L += ["", "Domains → profile (change: --run <domain> --profile <name>):"]
+        for d in doms:
+            saved = (root(d) / "profile.json").exists()
+            L.append(f"  {d:<20} {profile_for(d)}{'' if saved else '  (by folder name)'}")
+    return "\n".join(L)
+
+
 def status(domain: str) -> str:
-    st = State(domain)
-    if not st.ledger:
-        return f"🍶 {domain}: Destileria has not started yet – py destileria.py --run {domain}"
+    st = State(domain) if root(domain).exists() else None
+    prof = profile_for(domain)
+    if not st or not st.ledger:
+        return f"🍶 {domain}: Destileria has not started yet (profile: {prof}) – py destileria.py --run {domain}"
     c = Counter(r["status"] for r in st.ledger.values())
     total = sum(len(chunks_of(p)) for p in books(domain))
     its = st.items.values()
     ver = Counter(v["status"] for it in its for v in it["verify"])
     cov = json.loads((st.dir / "coverage.json").read_text(encoding="utf-8")) if (st.dir / "coverage.json").exists() else {}
-    return (f"🍶 {domain}: {len(st.ledger)}/{total} chunks have a status ({100 * len(st.ledger) / max(total, 1):.0f}%) · "
+    nl = sum(len(i.get("links", [])) for i in its)
+    return (f"🍶 {domain} · profile {prof}: {len(st.ledger)}/{total} chunks have a status ({100 * len(st.ledger) / max(total, 1):.0f}%) · "
             f"new knowledge {c['extracted']} · only confirmed {c['confirmed']} · repeated text {c['duplicate']} · "
             f"no knowledge {c['no_knowledge']} · errors {c['error']}\n"
-            f"   items: {len(st.items)} · from documentation {sum(1 for i in its if i['origin'] == 'docs')} · "
+            f"   items: {len(st.items)} · links {nl} · from documentation {sum(1 for i in its if i['origin'] == 'docs')} · "
             f"examples ran ok {ver['ok']} / error {ver['error']} / not runnable {ver['skipped']}\n"
             f"   audit: {cov.get('audit_complete_pct', '–')}% of checked chunks fully covered · "
             f"Anki: {'✅' if (st.dir / f'{domain}_destileria.apkg').exists() else 'not built yet'} · folder {st.dir}")
@@ -1064,14 +1326,16 @@ def build_image() -> str:
     return "✅ image destileria-bash built" if r.returncode == 0 else "❌ docker build failed (see above)"
 
 
-STEPS = ["extract", "merge", "review", "verify", "docs", "coverage", "write", "cards"]
+STEPS = ["extract", "merge", "review", "verify", "docs", "coverage", "links", "write", "cards"]
 
 
-def run(domain: str, only: str = "") -> None:
+def run(domain: str, only: str = "", profile: str = "") -> None:
     if not (DOCS / domain).exists():
         raise SystemExit(f"❌ No domain '{domain}' in {DOCS}")
     st = State(domain)
-    say(f"🍶 Destileria · {domain} · {datetime.now():%Y-%m-%d %H:%M} · LLM {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
+    prof = use_profile(profile_for(domain, profile))
+    say(f"🍶 Destileria · {domain} · profile {prof['name']} ({prof['title']}) · {datetime.now():%Y-%m-%d %H:%M} · "
+        f"LLM {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
     try:
         _run_steps(st, domain, only)
     finally:
@@ -1101,6 +1365,8 @@ def _run_steps(st: State, domain: str, only: str) -> None:
             step_coverage(st)
             step_merge(st)
             step_review(st)
+        elif s == "links":
+            step_links(st)
         elif s == "write":
             mp = step_write(st)
         elif s == "cards":
@@ -1113,8 +1379,14 @@ def main(args: List[str]) -> None:
         if i + 1 >= len(args) or args[i + 1].startswith("--"):
             raise SystemExit(f"❌ {flag} needs a value")
         return args[i + 1]
+    global SAMPLE
+    profile = val("--profile") if "--profile" in args else ""
+    if "--sample" in args:
+        SAMPLE = max(1, int(val("--sample")))
     try:
-        if "--build-image" in args:
+        if "--profiles" in args:
+            say(profiles_report())
+        elif "--build-image" in args:
             say(build_image())
         elif "--status" in args:
             say(status(val("--status")))
@@ -1123,9 +1395,9 @@ def main(args: List[str]) -> None:
             step, domain = args[i + 1], args[i + 2]
             if step not in STEPS:
                 raise SystemExit(f"❌ step must be one of {STEPS}")
-            run(domain, step)
+            run(domain, step, profile)
         elif "--run" in args:
-            run(val("--run"))
+            run(val("--run"), "", profile)
         else:
             say(__doc__)
     except KeyboardInterrupt:

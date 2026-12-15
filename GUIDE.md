@@ -568,28 +568,51 @@ knowledge for learning (Anki) – instead of hundreds of books that repeat each 
 py destileria.py --build-image          # once: Docker image for bash/Linux examples (destileria-bash)
 py destileria.py --run Linux            # all steps; Ctrl+C any time – the next run continues
 py destileria.py --status Linux
-py destileria.py --step cards Linux     # one step only (extract|merge|verify|docs|coverage|write|cards)
+py destileria.py --step cards Linux     # one step only (extract|merge|review|verify|docs|coverage|links|write|cards)
+py destileria.py --run Forex --sample 200          # try it: 200 chunks spread over all books, then all other steps
+py destileria.py --run Forex --profile trading     # choose the profile (remembered for the domain)
+py destileria.py --profiles                        # which profiles exist, which domain uses which
 ```
 Panel: step 7. It does **not** need the RAG database, so it can run from PowerShell while the database is being
 built (the panel runs one job at a time).
 
 | Step | What happens |
 |---|---|
-| 1 Extract | Books newest first. Every chunk (~3,500 characters) is read **together with the related items already in the base**, like a person comparing a new book with their notes: same fact → only *confirmed* (+1 book), an extra detail → added to that item, otherwise a new item. Qwen lists its knowledge items: command, option, function, syntax, setting, concept, procedure, tip, warning – each with a key (`ls -d`), a question, a short answer and an example. A chunk that is ≥70 % the same text as one already read is skipped (status *duplicate*). |
+| 1 Extract | Books newest first. Every chunk (~3,500 characters) is read **together with the related items already in the base**, like a person comparing a new book with their notes: same fact → only *confirmed* (+1 book), an extra detail → added to that item, otherwise a new item. The LLM lists the knowledge items of the kinds the **profile** defines (tech: command, option, function …; trading: term, indicator, pattern, strategy, rule, calculation …) – each with a key (`ls -d`, `indicator: rsi`), a question, a short answer and an example. A chunk that is ≥70 % the same text as one already read is skipped (status *duplicate*). |
 | 2 Merge | The same key from many books = one item. Different wording that adds something is merged by Qwen; newer books win; disagreements are flagged. Every item counts its books. |
 | Review | Qwen checks every merged item against its own knowledge of the tool (current versions). It only **flags** doubts (wrong / outdated / incomplete) with a suggested correction in `review.md` and ⚠ on the page – it never changes an item by itself. |
-| 3 Verify | Every example runs in a fresh container with no network: bash in `destileria-bash` (Ubuntu + sample files: `docs/`, `notes.txt`, `logs/app.log`, `data.csv` …; `<folder>`, `<file>` … are replaced by them), Python in `knowledge-code`. The real output is stored. Examples that need the network, systemd, an editor or unknown values are marked *not runnable here*. |
-| 4 Docs | Every command found in ≥ 2 books: its own `--help` (in the container) is compared with the items; useful options no book mentions are added, marked *from the documentation*. |
+| 3 Verify | *(tech profile)* Every example runs in a fresh container with no network: bash in `destileria-bash` (Ubuntu + sample files: `docs/`, `notes.txt`, `logs/app.log`, `data.csv` …; `<folder>`, `<file>` … are replaced by them), Python in `knowledge-code`. The real output is stored. Examples that need the network, systemd, an editor or unknown values are marked *not runnable here*. |
+| 4 Docs | *(tech profile)* Every command found in ≥ 2 books: its own `--help` (in the container) is compared with the items; useful options no book mentions are added, marked *from the documentation*. |
 | 5 Coverage | Every chunk has a status (*extracted*, *duplicate*, *no knowledge*, *error*). A random 5 % of the read chunks is checked again: "is everything from this text in the base?" – missing items are added; the result is a percentage. |
-| 6 Write | Topics are grouped into sections → `pages\NNN_topic.md` + `000_Index.md`; every item shows its books, ✅ when the example ran, ⚠ when outdated. `review.md` lists what needs your decision (books disagree, example does not run). |
-| 7 Cards | One card per item (question → answer + example as a picture + real output) and a "what does this print?" card for short verified examples → `Linux_destileria.apkg` (decks `Destileria::Linux::<section>`). Re-importing updates cards and keeps your review history. |
+| 6 Links | The LLM connects the items: **needs first** (prerequisite), **alternative**, **replaced by** (outdated → current), **part of**, **see also**. Only links to items that exist are kept. |
+| 7 Write | Topics are grouped into sections and put in a **learning path**: a topic comes after the topics its items need. → `pages\NNN_topic.md` (NNN = place in the path), `000_Index.md` (learning path + by section), `map.md` (diagram of the domain, Mermaid – VS Code / GitHub show it). Every item shows its books, its links, ✅ when the example ran, ⚠ when outdated. `review.md` lists what needs your decision. |
+| 8 Cards | Cards in the learning order. One card per item (question → answer + example as a picture + real output) and a "what does this print?" card for short verified examples → `Linux_destileria.apkg` (decks `Destileria::Linux::<section>`). Re-importing updates cards and keeps your review history. |
 
-**Roles and rules:** `destileria_rules.md` (next to the script) holds the rules for Qwen in four roles – EXTRACTOR,
-MERGER, REVIEWER, AUDITOR – plus general rules (one fact per item, never invent, newer wins, placeholders …).
-Edit the text to change how knowledge is chosen and written; the next run uses it.
+**Roles and rules:** `destileria_rules.md` holds the general rules and the roles EXTRACTOR, MERGER, REVIEWER, LINKER,
+TESTER, AUDITOR for every domain (one piece of knowledge per item, never invent, newer wins …).
+
+**Profiles** (`app\profiles\*.md`) add what is special for a kind of domain:
+
+| Profile | Chosen for folders like | Items | Examples | Run in Docker |
+|---|---|---|---|---|
+| `tech` | Python, Linux, DevOps, AI, Win, archi, git, sql … | command, option, function, syntax, config, procedure, concept | runnable code | ✅ + `--help` |
+| `trading` | Forex, trading, stocks, crypto, options … | term, concept, indicator, pattern, strategy, rule, risk, calculation, psychology, mistake | calculation with real numbers, trade setup | – (the REVIEWER checks the arithmetic) |
+| `fitness` | fitness, sport, training, gym, yoga … | exercise, technique, muscle, principle, program, variable, nutrition, recovery, mistake, safety | sets × reps × load × rest | – |
+| `philosophy` | philosophy, ethics, logic, stoicism … | concept, distinction, argument, position, objection, thought experiment, thinker, school | premises → conclusion, everyday illustration | – |
+| `psychology` | psychology, cognitive, habits, CBT … | concept, theory, finding (with evidence), bias, model, technique | everyday situation | – |
+| `general` | anything else | term, concept, fact, principle, method, procedure | short example | – |
+
+The profile is chosen by the folder name (`--profiles` shows the choice); `--profile <name>` or the panel's
+*Profile* menu overrides it and is remembered in `profile.json`. Each profile file has `## SETTINGS` (match words,
+kinds, verify, docs, what a good example is, how keys are written, what to ask the text) and extra rules per role.
+Edit a profile or copy it to make a new one – see `app\profiles\README.md`.
+
+**Try first:** panel step 7 → *Try Destileria on a sample* (or `--sample 200`) reads 200 chunks spread over all
+books and builds pages, map and cards from them – look at the result, adjust the profile if needed, then run the full
+distillation; it continues where the sample stopped.
 
 Files: `Documents\_Destileria\<domain>\` – `items.json` (the knowledge base), `ledger.jsonl` (status of every chunk),
-`coverage.json`, `pages\`, `review.md`, `_cards\`, `<domain>_destileria.apkg`.
+`coverage.json`, `pages\`, `000_Index.md`, `map.md`, `review.md`, `profile.json`, `_cards\`, `<domain>_destileria.apkg`.
 Settings: `DISTILL_PARALLEL` (8 Qwen calls at once), `DISTILL_LANGUAGE` (English), `DISTILL_AUDIT_PCT` (5),
 `DISTILL_CHUNK_CHARS` (3500).
 When the result is checked and good, the `.md` books and the RAG database can go to an archive (ZIP) – keep the archive,

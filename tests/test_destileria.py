@@ -1,3 +1,5 @@
+import pytest
+
 import destileria as d
 
 
@@ -36,3 +38,124 @@ def test_help_options_parsed():
 def test_every_role_has_rules():
     for role in ("EXTRACTOR", "MERGER", "REVIEWER", "TESTER", "AUDITOR"):
         assert d.rules(role).strip(), role
+
+
+# ---------------------------------------------------------------- profiles
+def test_profiles_exist_and_are_chosen_by_folder_name():
+    assert d.list_profiles()[:6] == ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
+    cases = {"Forex": "trading", "Linux": "tech", "Python": "tech", "DevOps": "tech", "archi": "tech", "AI": "tech",
+             "Win": "tech", "fitness": "fitness", "StrengthTraining": "fitness", "MachineLearning": "tech",
+             "Stoicism": "philosophy", "CognitivePsychology": "psychology", "Cooking": "general"}
+    for folder, prof in cases.items():
+        assert d.match_profile(folder) == prof, folder
+
+
+def test_profile_rules_are_added_to_general_rules():
+    d.use_profile("trading")
+    r = d.rules("EXTRACTOR")
+    assert "careful person making notes" in r          # general role text
+    assert "For an indicator" in r                     # trading role text
+    assert "Never invent" in r and "Claims of profit" in r    # general + profile RULES
+    sysp = d._extract_system("Forex")
+    assert "indicator" in sysp and "calc: position size" in sysp
+    d.use_profile("tech")
+    assert "Split a command" in d.rules("EXTRACTOR")
+
+
+def test_toposort_puts_prerequisites_first_and_survives_cycles():
+    order = d._toposort(["c", "b", "a"], {"c": {"b"}, "b": {"a"}}, lambda n: n)
+    assert order == ["a", "b", "c"]
+    cyc = d._toposort(["x", "y"], {"x": {"y"}, "y": {"x"}}, lambda n: n)
+    assert sorted(cyc) == ["x", "y"]
+
+
+# ---------------------------------------------------------------- whole pipeline, fake LLM
+BOOK1 = """# Pips
+
+A pip is the smallest standard price move of a currency pair. For EUR/USD one pip is 0.0001. Traders measure
+profit, loss and stop distance in pips, so every calculation in forex starts with the pip and its value in money.
+Knowing the pip value lets you translate a chart distance into a risk in your account currency.
+
+# Position size
+
+Position size is calculated from the account risk and the stop distance in pips. Risk 1% of a 10,000 account with a
+20 pip stop on EUR/USD: 100 / (20 x 10) = 0.5 lots. Always place the stop-loss first and then size the position, never
+the other way round, because the stop is where the trade idea is wrong.
+"""
+BOOK2 = """# Risk rules
+
+Never risk more than one or two percent of the account on a single trade. Place a stop-loss on every trade before
+entering, and do not move it further away once the trade runs against you. Many beginners lose because they skip
+the stop-loss or widen it, hoping the market comes back, and one bad trade wipes out a month of gains.
+"""
+
+
+def fake_llm(system, user, max_tokens=0):
+    if system.startswith("ROLE: EXTRACTOR"):
+        items = []
+        if "pip is the smallest" in user:
+            items.append({"key": "pip", "kind": "term", "topic": "Basics", "question": "What is a pip?",
+                          "answer": "Smallest standard price move; EUR/USD 0.0001.", "example": None})
+        if "Position size is calculated" in user:
+            items.append({"key": "calc: position size", "kind": "calculation", "topic": "Risk",
+                          "question": "How do you size a position?", "answer": "Risk money / (stop pips x pip value).",
+                          "example": {"lang": "text", "code": "100 / (20 x 10) = 0.5 lots"}})
+        if "stop-loss" in user:
+            items.append({"key": "rule: always use a stop-loss", "kind": "rule", "topic": "Risk",
+                          "question": "When do you place the stop-loss?", "answer": "On every trade, before entering.",
+                          "example": None})
+        return {"items": items, "confirms": [], "no_knowledge": not items}
+    if system.startswith("ROLE: MERGER"):
+        return {"question": "", "answer": "", "outdated_note": "", "conflict": ""}
+    if system.startswith("ROLE: REVIEWER"):
+        return {"checks": []}
+    if system.startswith("ROLE: AUDITOR"):
+        return {"items": []}
+    if system.startswith("ROLE: LINKER"):
+        return {"links": [{"from": "calc: position size", "type": "requires", "to": "pip"},
+                          {"from": "rule: always use a stop-loss", "type": "see_also", "to": "calc: position size"}]}
+    if "organise topic names" in system:
+        return {"map": {"Basics": ["Foundations", "Basics"], "Risk": ["Risk management", "Risk"]}}
+    raise AssertionError("unexpected prompt: " + system[:60])
+
+
+@pytest.fixture
+def forex(tmp_path, monkeypatch):
+    docs = tmp_path / "Documents"
+    (docs / "Forex").mkdir(parents=True)
+    (docs / "Forex" / "Forex Basics (2023).md").write_text(BOOK1, encoding="utf-8")
+    (docs / "Forex" / "Risk Book (2021).md").write_text(BOOK2, encoding="utf-8")
+    monkeypatch.setattr(d, "DOCS", docs)
+    monkeypatch.setattr(d.K, "llm_json", fake_llm)
+    monkeypatch.setattr(d, "PARALLEL", 2)
+    return docs
+
+
+def test_full_run_on_a_trading_domain(forex):
+    d.run("Forex")
+    out = forex / "_Destileria" / "Forex"
+    assert d.profile_for("Forex") == "trading" and not (out / "profile.json").exists()      # chosen by folder name
+    st = d.State("Forex")
+    assert set(st.items) == {"pip", "calc: position size", "rule: always use a stop-loss"}
+    assert {"type": "requires", "to": "pip"} in st.items["calc: position size"]["links"]
+    assert len({s["book"] for s in st.items["rule: always use a stop-loss"]["sources"]}) == 2   # both books confirm
+    idx = (out / "000_Index.md").read_text(encoding="utf-8")
+    assert "profile **trading**" in idx
+    assert idx.index("[Basics]") < idx.index("[Risk]")                   # prerequisite topic first
+    risk = next((out / "pages").glob("*_risk.md")).read_text(encoding="utf-8")
+    assert risk.index("`calc: position size`") < risk.index("`rule: always use a stop-loss`") or "Needs first" in risk
+    assert "**Needs first:** [`pip`](001_basics.md)" in risk
+    assert "```mermaid" in (out / "map.md").read_text(encoding="utf-8")
+    cards = sorted(p.name for p in (out / "_cards").glob("*.json"))
+    assert cards == ["001_basics.json", "002_risk.json"]
+    assert d.json.loads((out / "_cards" / "002_risk.json").read_text())["id"] == "risk"     # stable Anki id
+    assert (out / "Forex_destileria.apkg").exists()
+    assert "profile trading" in d.status("Forex")
+
+
+def test_sample_reads_only_part_and_profile_override_is_remembered(forex, monkeypatch):
+    monkeypatch.setattr(d, "SAMPLE", 1)
+    d.run("Forex", "extract", "general")
+    st = d.State("Forex")
+    assert sum(1 for r in st.ledger.values() if r["status"] != "duplicate") == 1
+    assert d.profile_for("Forex") == "general"
