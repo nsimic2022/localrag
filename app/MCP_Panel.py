@@ -793,8 +793,8 @@ PAGE = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>LocalRAG</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--bg:#f5f6f8;--card:#fff;--ink:#1d2330;--mut:#667085;--line:#e4e7ec;--acc:#2f6fed;--ok:#16a34a;--warn:#f59e0b;--err:#dc2626;--off:#cbd5e1}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+:root{--bg:#f5f6f8;--card:#fff;--ink:#000;--mut:#000;--line:#b8bec9;--acc:#1747b8;--ok:#16a34a;--warn:#f59e0b;--err:#dc2626;--off:#9aa3b2}
+*{box-sizing:border-box}body{margin:0;font:500 14.5px/1.45 system-ui,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased;background:var(--bg);color:var(--ink)}
 header{background:#1d2330;color:#fff;padding:10px 18px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:5}
 header h1{font-size:17px;margin:0;font-weight:600}header .sp{flex:1}
 header button{background:#344054;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer}
@@ -809,65 +809,65 @@ header button{background:#344054;color:#fff;border:0;border-radius:6px;padding:6
 .g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--err)}.o{background:var(--off)}
 .sys{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
 .tile{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
-.tile .v{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px}.tile .l{color:var(--mut);font-size:12px}
+.tile .v{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px}.tile .l{color:var(--mut);font-size:13px}
 table.dom{width:100%;border-collapse:collapse;font-size:13.5px}
-table.dom th{color:var(--mut);font-weight:600;font-size:12px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.dom th{color:#000;font-weight:700;font-size:13px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 table.dom td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
 table.dom .c{text-align:center}table.dom tr:last-child td{border-bottom:0}
-.legend{display:flex;gap:14px;color:var(--mut);font-size:12px;margin-top:8px;flex-wrap:wrap}.legend span{display:flex;align-items:center;gap:5px}
+.legend{display:flex;gap:14px;color:var(--mut);font-size:13px;margin-top:8px;flex-wrap:wrap}.legend span{display:flex;align-items:center;gap:5px}
 .rec{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:8px;background:#eef4ff;margin-top:6px}
 .rec.warn{background:#fdecec}.rec .k{font-weight:700;color:var(--acc);min-width:16px;text-align:center}.rec.warn .k{color:var(--err)}.rec .t{flex:1}
 .act{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:start}
 .act:first-of-type{border-top:0;padding-top:2px}.act .nm{font-weight:600}
-.act .ds{grid-column:1/2;color:var(--mut);font-size:12.5px}.act .ds b{color:#475467;font-weight:600}
+.act .ds{grid-column:1/2;color:var(--mut);font-size:13px}.act .ds b{color:#000;font-weight:700}
 .act .bt{grid-row:1/3;grid-column:2;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
 .act .pr{grid-column:1/3;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 button.run{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
-button.run:disabled{background:#98a2b3;cursor:not-allowed}button.sec{background:#fff;color:var(--acc);border:1px solid var(--acc)}
-button.lnk{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font-size:12.5px}
+button.run:disabled{background:#6b7280;cursor:not-allowed}button.sec{background:#fff;color:var(--acc);border:1px solid var(--acc)}
+button.lnk{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font-size:13px}
 select,input{border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;background:#fff}
-.vpn{font-size:11px;color:#b54708;font-weight:600;border:1px solid #fcd9b6;border-radius:4px;padding:0 4px;margin-left:6px}
+.vpn{font-size:13px;color:#8a3300;font-weight:600;border:1px solid #fcd9b6;border-radius:4px;padding:0 4px;margin-left:6px}
 /* pipeline */
 .pipe{display:flex;gap:6px;margin:4px 0 10px;flex-wrap:wrap}
-.stg{flex:1;min-width:90px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:12px;text-align:center;background:#fafbfc;color:var(--mut)}
-.stg b{display:block;font-size:12.5px;color:#475467}.stg.done{background:#e8f7ee;border-color:#b7e4c7}.stg.done b{color:var(--ok)}
+.stg{flex:1;min-width:90px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:13px;text-align:center;background:#fafbfc;color:var(--mut)}
+.stg b{display:block;font-size:13px;color:#000}.stg.done{background:#e8f7ee;border-color:#b7e4c7}.stg.done b{color:var(--ok)}
 .stg.now{background:#eef4ff;border-color:var(--acc);box-shadow:0 0 0 2px #dbe7ff}.stg.now b{color:var(--acc)}
-.stg.skip{background:#f2f4f7;border-style:dashed}.stg.skip b{color:#98a2b3}.stg i{display:block;font-style:normal;font-size:11px;color:#b54708;margin-top:2px}
+.stg.skip{background:#f2f4f7;border-style:dashed}.stg.skip b{color:#222}.stg i{display:block;font-style:normal;font-size:13px;color:#8a3300;margin-top:2px}
 .bar{height:6px;background:#eef0f3;border-radius:99px;overflow:hidden;margin-bottom:8px}.bar i{display:block;height:100%;background:var(--acc);width:0}
-.cnt{font-size:12px;color:var(--mut);margin-bottom:4px}
-#log{background:#0f1420;color:#d6dbe5;font:12.5px/1.4 Consolas,ui-monospace,monospace;border-radius:8px;padding:10px;height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
-#cur{color:#8fb3ff}.jobh{display:flex;gap:8px;align-items:center;margin-bottom:8px}.jobh .t{flex:1;font-weight:600}
+.cnt{font-size:13px;color:var(--mut);margin-bottom:4px}
+#log{background:#0f1420;color:#fff;font:13.5px/1.45 Consolas,ui-monospace,monospace;border-radius:8px;padding:10px;height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
+#cur{color:#cfe0ff}.jobh{display:flex;gap:8px;align-items:center;margin-bottom:8px}.jobh .t{flex:1;font-weight:600}
 button.stop{background:var(--err);color:#fff;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}
-table.h{width:100%;border-collapse:collapse;font-size:12.5px}table.h td,table.h th{padding:5px 6px;border-top:1px solid var(--line);text-align:left}
+table.h{width:100%;border-collapse:collapse;font-size:13px}table.h td,table.h th{padding:5px 6px;border-top:1px solid var(--line);text-align:left}
 table.h th{color:var(--mut);font-weight:600;border-top:0}
 .modal{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;z-index:9}
 .modal .box{background:#fff;border-radius:10px;width:min(1000px,92vw);height:84vh;display:flex;flex-direction:column}
 .modal .hd{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}.modal .hd b{flex:1}
 .modal pre{margin:0;padding:12px 14px;overflow:auto;flex:1;font:12.5px/1.45 Consolas,monospace;white-space:pre-wrap}
-.set label{display:block;font-size:12px;color:var(--mut);margin-top:8px}.set input,.set select{width:100%}
+.set label{display:block;font-size:13px;color:var(--mut);margin-top:8px}.set input,.set select{width:100%}
 nav.steps{display:flex;gap:6px;flex-wrap:wrap}
-nav.steps button{background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer;font-size:12.5px}
+nav.steps button{background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer;font-size:13px}
 /* duplicates review */
 #dupm .box{width:min(1400px,96vw);height:92vh}
 .dbody{flex:1;overflow:auto;padding:10px 14px}
 table.dp{width:100%;border-collapse:collapse;font-size:13px}table.dp td,table.dp th{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
-table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:12px}table.dp tr.done td{color:#667085!important;text-decoration:line-through}
-button.mini{background:#fff;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:2px 8px;font-size:12px;cursor:pointer;margin:1px 2px}
-button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font-size:13px;color:#344054}
-.note{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:#fff7e6;border:1px solid #f5c26b;color:#7a4b00;font-size:13px}
+table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:13px}table.dp tr.done td{color:#000!important;text-decoration:line-through}
+button.mini{background:#fff;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:2px 8px;font-size:13px;cursor:pointer;margin:1px 2px}
+button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font-size:13px;color:#000}
+.note{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:#fff7e6;border:1px solid #f5c26b;color:#4a2c00;font-size:13px}
 .dbar button{white-space:nowrap}
-.pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11.5px;font-weight:600}
-.pill.pg{background:#e7f6ee;color:var(--ok)}.pill.py{background:#fef3c7;color:#92400e}.pill.pred{background:#fdecec;color:var(--err)}
+.pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:13px;font-weight:600}
+.pill.pg{background:#e7f6ee;color:var(--ok)}.pill.py{background:#fef3c7;color:#5c2a00}.pill.pred{background:#fdecec;color:var(--err)}
 .cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bk{border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}.bk.keep{border-color:#86d3a5;background:#f6fcf8}.bk.drop{border-color:#f5b4b4;background:#fffafa}
-.bk h3{margin:0 0 6px;font-size:13.5px;word-break:break-all}.bk .meta{font-size:12px;color:var(--mut);margin-bottom:6px}
+.bk h3{margin:0 0 6px;font-size:13.5px;word-break:break-all}.bk .meta{font-size:13px;color:var(--mut);margin-bottom:6px}
 .bk pre{white-space:pre-wrap;font:12px/1.4 Consolas,monospace;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px;max-height:30vh;overflow:auto;margin:4px 0 8px}
-.bk ul{margin:4px 0 8px 16px;padding:0;font-size:12px;max-height:14vh;overflow:auto}
+.bk ul{margin:4px 0 8px 16px;padding:0;font-size:13px;max-height:14vh;overflow:auto}
 .dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);background:#fafbfc}
 @media(max-width:1050px){.wrap{grid-template-columns:1fr}.wrap>.col:last-child{position:static}.sys{grid-template-columns:repeat(2,1fr)}.cmp{grid-template-columns:1fr}}
 </style></head><body>
-<header><h1>📚 LocalRAG</h1><span id="hdr" style="font-size:12.5px;color:#cbd5e1"></span><span class="sp"></span>
-<span id="upd" style="font-size:12px;color:#94a3b8"></span>
+<header><h1>📚 LocalRAG</h1><span id="hdr" style="font-size:13px;color:#fff"></span><span class="sp"></span>
+<span id="upd" style="font-size:13px;color:#fff"></span>
 <button onclick="refresh(1)">↻ Refresh</button><button onclick="openSet()">⚙ Settings</button></header>
 <div class="wrap">
  <div class="col">
@@ -884,7 +884,7 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
  <div class="col">
   <div class="card"><div class="jobh"><span class="t" id="jt">No job running</span><button class="stop" id="stopb" style="display:none" onclick="stopJob()">■ Stop</button></div>
    <div id="pipebox" style="display:none"><div class="cnt" id="cnt"></div><div class="bar"><i id="barfill"></i></div><div class="pipe" id="pipe"></div></div>
-   <div id="log"><span style="color:#667085">Live output of the running job appears here. Every job is saved in the history below.</span></div></div>
+   <div id="log"><span style="color:#e6e9ef">Live output of the running job appears here. Every job is saved in the history below.</span></div></div>
   <div class="card"><h2>Job history</h2><div style="max-height:34vh;overflow:auto"><table class="h" id="hist"></table></div></div>
  </div>
 </div>
@@ -1081,9 +1081,9 @@ async function dupCompare(src,i){
  const card=(k,role)=>!k.exists?`<div class="bk"><h3>${esc(k.rel)}</h3><p>File not found.</p></div>`:
   `<div class="bk ${role}"><h3>${role=='keep'?'🟢 STAYS':role=='drop'?'🔴 GOES':'📘'} · ${esc(k.file_name)}</h3>
    <div class="meta">Folder: <b>${esc(k.folder)}</b> · ${k.mb} MB · ${k.words.toLocaleString()} words · ${k.code_blocks} code blocks · year: <b>${esc(k.year)}</b> · edition: <b>${esc(k.edition)}</b></div>
-   <b style="font-size:12px">Headings</b><ul>${k.headings.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>
-   <b style="font-size:12px">Beginning of the text</b><pre>${esc(k.start)}</pre>
-   <b style="font-size:12px">Middle of the book</b><pre>${esc(k.middle)}</pre></div>`;
+   <b style="font-size:13px">Headings</b><ul>${k.headings.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>
+   <b style="font-size:13px">Beginning of the text</b><pre>${esc(k.start)}</pre>
+   <b style="font-size:13px">Middle of the book</b><pre>${esc(k.middle)}</pre></div>`;
  const sim=Math.round((it.similarity||0)*100);
  $('dupbody').innerHTML=`<p class="sub" style="margin:0 0 8px">Content similarity: <b>${sim}%</b>. Compare size, year, edition, headings and the middle of the book – the beginning often differs (cover, preface) even for the same book.</p>
   <div class="cmp">${card(a,src=='p'?'drop':'')}${card(b,src=='p'?'keep':'')}</div>`;
