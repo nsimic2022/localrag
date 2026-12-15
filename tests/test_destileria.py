@@ -114,6 +114,8 @@ def fake_llm(system, user, max_tokens=0):
     if system.startswith("ROLE: LINKER"):
         return {"links": [{"from": "calc: position size", "type": "requires", "to": "pip"},
                           {"from": "rule: always use a stop-loss", "type": "see_also", "to": "calc: position size"}]}
+    if "order the sections of a knowledge base" in system:
+        return {"levels": {"Foundations": 1, "Risk management": 2}}
     if "organise topic names" in system:
         return {"map": {"Basics": ["Foundations", "Basics"], "Risk": ["Risk management", "Risk"]}}
     raise AssertionError("unexpected prompt: " + system[:60])
@@ -159,3 +161,51 @@ def test_sample_reads_only_part_and_profile_override_is_remembered(forex, monkey
     st = d.State("Forex")
     assert sum(1 for r in st.ledger.values() if r["status"] != "duplicate") == 1
     assert d.profile_for("Forex") == "general"
+
+
+def test_same_knowledge_under_two_keys_is_merged_and_remembered(forex, monkeypatch):
+    def llm(system, user, max_tokens=0):
+        if system.startswith("ROLE: LINKER") and "TOPIC: Risk" in user:
+            return {"links": [], "same": [["rule: always use a stop-loss", "calc: position size"]]}
+        return fake_llm(system, user, max_tokens)
+    monkeypatch.setattr(d.K, "llm_json", llm)
+    d.run("Forex")
+    st = d.State("Forex")
+    assert "calc: position size" not in st.items
+    assert st.aliases["calc: position size"] == "rule: always use a stop-loss"
+    it = st.items["rule: always use a stop-loss"]
+    assert any("Risk money" in v["answer"] for v in it["variants"]) or "Risk money" in it["answer"]
+    assert d.confirm(st, "calc: position size", "Forex/Other.md", 2024, "x")        # alias still confirms
+
+
+def test_unknown_kinds_and_topic_spelling_are_normalised(forex):
+    d.use_profile("trading")
+    st = d.State("Forex")
+    k1 = d.add_item(st, {"key": "rsi", "kind": "Psych", "topic": "Trading Psychology", "question": "q", "answer": "a"}, "b", 2020, "c")
+    k2 = d.add_item(st, {"key": "fomo", "kind": "stat", "topic": "trading psychology", "question": "q", "answer": "a"}, "b", 2020, "c")
+    assert st.items[k1]["kind"] == "psychology" and st.items[k2]["kind"] == "concept"
+    assert st.items[k1]["topic"] == st.items[k2]["topic"] == "Trading Psychology"
+
+
+def test_off_topic_items_stay_out_of_pages_and_cards(forex, monkeypatch):
+    def llm(system, user, max_tokens=0):
+        if system.startswith("ROLE: REVIEWER"):
+            return {"checks": [{"key": "pip", "verdict": "off_topic", "problem": "", "correction": ""}]}
+        return fake_llm(system, user, max_tokens)
+    monkeypatch.setattr(d.K, "llm_json", llm)
+    d.run("Forex")
+    out = forex / "_Destileria" / "Forex"
+    assert "off_topic" in d.State("Forex").items["pip"]["flags"]
+    assert "`pip`" not in "".join(p.read_text(encoding="utf-8") for p in (out / "pages").glob("*.md"))
+    assert "Not about this domain" in (out / "review.md").read_text(encoding="utf-8")
+
+
+def test_second_look_adds_what_the_first_pass_missed(forex, monkeypatch):
+    def llm(system, user, max_tokens=0):
+        if system.startswith("ROLE: AUDITOR") and "pip is the smallest" in user and "KEYS ALREADY IN THE BASE:\npip" in user:
+            return {"items": [{"key": "concept: pip value", "kind": "concept", "topic": "Basics",
+                               "question": "Why know the pip value?", "answer": "It turns chart distance into money risk."}]}
+        return fake_llm(system, user, max_tokens)
+    monkeypatch.setattr(d.K, "llm_json", llm)
+    d.run("Forex", "extract")
+    assert "concept: pip value" in d.State("Forex").items

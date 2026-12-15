@@ -84,6 +84,10 @@ RULES_FILE = MCP / "destileria_rules.md"
 PROFILES_DIR = MCP / "profiles"
 PROFILE_ORDER = ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
 SAMPLE = 0                 # --sample N: read only N new chunks in this run (a quick trial)
+GLEAN = os.environ.get("DISTILL_GLEAN", "1") != "0"     # second look at every chunk: "what did you miss?"
+KIND_ALIASES = {"psych": "psychology", "definition": "term", "formula": "calculation", "calc": "calculation",
+                "stat": "concept", "statistic": "concept", "data": "concept", "tool": "concept", "example": "concept",
+                "tips": "tip", "opt": "option", "cmd": "command", "func": "function", "method": "function"}
 
 
 def _sections(text: str) -> Dict[str, str]:
@@ -205,7 +209,23 @@ class State:
                 with contextlib.suppress(Exception):
                     r = json.loads(ln)
                     self.ledger[r["id"]] = r
+        self.aliases_f = self.dir / "aliases.json"          # merged duplicate keys → the key that was kept
+        self.aliases: Dict[str, str] = json.loads(self.aliases_f.read_text(encoding="utf-8")) if self.aliases_f.exists() else {}
+        self.topic_count: Counter = Counter(it["topic"] for it in self.items.values())
+        self.topic_canon: Dict[str, str] = {}
+        for t, _ in self.topic_count.most_common():
+            self.topic_canon.setdefault(t.strip().lower(), t)
+        for it in self.items.values():                     # "candlestick patterns" = "Candlestick Patterns"
+            it["topic"] = self.topic_canon.get(it["topic"].strip().lower(), it["topic"])
+        self.topic_count = Counter(it["topic"] for it in self.items.values())
         self._dirty = 0
+
+    def resolve(self, key: str) -> str:
+        k = norm_key(key)
+        for _ in range(5):
+            if k in self.aliases:
+                k = self.aliases[k]
+        return k
 
     def mark(self, rec: dict) -> None:
         with _lock:
@@ -218,6 +238,8 @@ class State:
             self._dirty += 1
             if force or self._dirty >= 20:
                 _atomic_write(self.items_f, json.dumps(self.items, ensure_ascii=False, indent=0))
+                if self.aliases:
+                    _atomic_write(self.aliases_f, json.dumps(self.aliases, ensure_ascii=False, indent=0))
                 self._dirty = 0
 
 
@@ -307,10 +329,12 @@ While reading, ask: {st_.get('questions') or 'Which knowledge does the text teac
 
 Rules:
 - Only what the text really says. Do not add knowledge from elsewhere.
+- List ALL the knowledge in the text, not only its main point – a dense page usually holds 5–15 items.
 - One piece of knowledge per item.
+- topic: reuse one of the EXISTING TOPICS (given with the text) when it fits; a new topic only for a new subject.
 - key (English, lower case, canonical, used to merge the same item from different books): {st_.get('keys') or '"concept: <name>"'}
 - kind: {" | ".join(P["kinds"])}
-- topic: short English topic name (a chapter-sized subject).
+- topic: short English topic name (a chapter-sized subject, Title Case).
 - question: a direct flash-card question that tests understanding.
 - answer: short and exact, max 50 words, in {LANGUAGE}. Names, code and formulas stay as they are.
 - example: {st_.get('example') or 'a short concrete example from the text, as {"lang": "text", "code": "…"}'};
@@ -362,7 +386,7 @@ class KeyIndex:
 
 def confirm(st: "State", key: str, book: str, year: int, cid: str) -> bool:
     """The same knowledge found in another book: only count the source."""
-    k = norm_key(key)
+    k = st.resolve(key)
     with _lock:
         it = st.items.get(k)
         if not it:
@@ -381,10 +405,23 @@ def _words(t: str) -> set:
     return set(re.findall(r"[a-z0-9_\-]{3,}", (t or "").lower()))
 
 
+def _kind(k: str) -> str:
+    k = str(k or "").strip().lower().replace(" ", "_")
+    if k in P["kinds"]:
+        return k
+    a = KIND_ALIASES.get(k, "")
+    return a if a in P["kinds"] else ("concept" if "concept" in P["kinds"] else P["kinds"][0])
+
+
+def _topic(st: State, t: str) -> str:
+    t = re.sub(r"\s+", " ", str(t or "General")).strip()[:80] or "General"
+    return st.topic_canon.setdefault(t.lower(), t)
+
+
 def add_item(st: State, it: dict, book: str, year: int, cid: str, origin: str = "books") -> Optional[str]:
-    if it.get("adds_to") and norm_key(it["adds_to"]) in st.items:
-        it = dict(it, key=it["adds_to"])          # an addition to an existing item → merged in the MERGE step
-    key = norm_key(it.get("key"))
+    if it.get("adds_to") and st.resolve(it["adds_to"]) in st.items:
+        it = dict(it, key=st.resolve(it["adds_to"]))   # an addition to an existing item → merged in the MERGE step
+    key = st.resolve(it.get("key"))
     q, a = str(it.get("question") or "").strip(), str(it.get("answer") or "").strip()
     if not key or not a:
         return None
@@ -394,8 +431,10 @@ def add_item(st: State, it: dict, book: str, year: int, cid: str, origin: str = 
     with _lock:
         cur = st.items.get(key)
         if cur is None:
+            topic = _topic(st, it.get("topic"))
+            st.topic_count[topic] += 1
             st.items[key] = {
-                "key": key, "kind": str(it.get("kind") or "concept"), "topic": str(it.get("topic") or "General")[:80],
+                "key": key, "kind": _kind(it.get("kind")), "topic": topic,
                 "question": q, "answer": a, "examples": [ex] if ex else [], "outdated": bool(it.get("outdated")),
                 "sources": [{"book": book, "year": year, "chunk": cid}], "variants": [], "origin": origin,
                 "merged": 0, "verify": [], "flags": [],
@@ -460,10 +499,28 @@ def step_extract(st: State) -> None:
     t0, n_ok, n_err, fails = time.time(), 0, 0, 0
     stop = False
 
+    glean_sys = audit_system()
+    gleaned = Counter()
+
     def work(c):
         have = kidx.related(c["text"])
-        return c, K.llm_json(system, f"ALREADY IN THE BASE (related items):\n{have}\n\nBOOK: {Path(c['book']).stem}\n"
-                                     f"SECTION: {c['heading']}\n\nTEXT:\n{c['text']}", max_tokens=6000)
+        with _lock:
+            topics = ", ".join(t for t, _ in st.topic_count.most_common(80)) or "(none yet)"
+        data = K.llm_json(system, f"ALREADY IN THE BASE (related items):\n{have}\n\nEXISTING TOPICS: {topics}\n\n"
+                                  f"BOOK: {Path(c['book']).stem}\nSECTION: {c['heading']}\n\nTEXT:\n{c['text']}", max_tokens=6000)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        if GLEAN and items:
+            # second look: the same text + what was just taken from it → only what is still missing
+            got = [str(x.get("key")) for x in items if isinstance(x, dict)]
+            near = [ln[2:].split(":", 1)[0] for ln in have.splitlines() if ln.startswith("- ")]
+            with contextlib.suppress(Exception):
+                more = K.llm_json(glean_sys, "KEYS ALREADY IN THE BASE:\n" + ", ".join(got + near[:120]) +
+                                  f"\n\nEXISTING TOPICS: {topics}\n\nTEXT:\n{c['text']}", max_tokens=5000)
+                extra = [x for x in (more.get("items", []) if isinstance(more, dict) else []) if isinstance(x, dict)]
+                data["items"] = items + extra
+                with _lock:
+                    gleaned["items"] += len(extra)
+        return c, data
 
     with ThreadPoolExecutor(PARALLEL) as ex:
         futs = {}
@@ -510,7 +567,8 @@ def step_extract(st: State) -> None:
     print(file=sys.stderr)
     credit_duplicates(st)
     st.save(True)
-    say(f"   ✅ extract: {n_ok} chunks read, {n_err} errors (they are retried next run) · {len(st.items)} items")
+    say(f"   ✅ extract: {n_ok} chunks read, {n_err} errors (they are retried next run) · {len(st.items)} items"
+        + (f" · {gleaned['items']} found by the second look" if GLEAN else ""))
 
 
 def credit_duplicates(st: State) -> None:
@@ -593,7 +651,8 @@ def review_system() -> str:
     return f"""ROLE: REVIEWER.
 {rules("REVIEWER")}
 
-Answer ONLY with JSON: {{"checks": [{{"key": "…", "verdict": "ok|wrong|outdated|incomplete|unsure",
+verdict "off_topic" = the item is not knowledge about this domain (e.g. general programming setup in a trading book).
+Answer ONLY with JSON: {{"checks": [{{"key": "…", "verdict": "ok|wrong|outdated|incomplete|unsure|off_topic",
 "problem": "…", "correction": "…"}}]}}  (one entry per item; problem/correction empty when ok)"""
 
 
@@ -629,10 +688,12 @@ def step_review(st: State) -> None:
                         v = str(c.get("verdict", "unsure")).lower()
                         it["review"] = {"sig": _item_sig(it), "verdict": v, "problem": str(c.get("problem", ""))[:400],
                                         "correction": str(c.get("correction", ""))[:600]}
-                        it["flags"] = [x for x in it["flags"] if x != "doubt"]
+                        it["flags"] = [x for x in it["flags"] if x not in ("doubt", "off_topic")]
                         if v in ("wrong", "outdated", "incomplete"):
                             it["flags"].append("doubt")
                             bad += 1
+                        elif v == "off_topic":
+                            it["flags"].append("off_topic")
                 st.save()
             n += 1
             status_line(f"[{n}/{len(batches)}] review · doubts {bad} · {n * 15 / max(time.time() - t0, 1) * 60:.0f} items/min")
@@ -979,8 +1040,40 @@ def linker_system() -> str:
 {rules("LINKER")}
 
 You get the ITEMS OF ONE TOPIC and OTHER ITEMS of the same knowledge base (key: question).
-For every item of the topic give its important relations to other items (from either list, never to itself).
-Answer ONLY with JSON: {{"links": [{{"from": "<key of a topic item>", "type": "{'|'.join(LINK_TYPES)}", "to": "<key>"}}]}}"""
+1. For every item of the topic give its important relations to other items (from either list, never to itself).
+2. "same": pairs of items that are THE SAME knowledge under two keys (same fact or rule, only other words) –
+   the first key is kept, the second is merged into it. Items that only overlap or differ in a detail are NOT the same.
+Answer ONLY with JSON: {{"links": [{{"from": "<key of a topic item>", "type": "{'|'.join(LINK_TYPES)}", "to": "<key>"}}],
+"same": [["<key to keep>", "<key to merge into it>"]]}}"""
+
+
+def merge_items(st: State, keep: str, drop: str) -> bool:
+    """Two keys for the same knowledge → one item; the dropped key becomes an alias (later books confirm it)."""
+    if keep == drop or keep not in st.items or drop not in st.items:
+        return False
+    a, b = st.items[keep], st.items.pop(drop)
+    for src in b["sources"]:
+        if src not in a["sources"] and len(a["sources"]) < 400:
+            a["sources"].append(src)
+    for ex in b["examples"]:
+        if len(a["examples"]) < 6 and all(e["code"].strip() != ex["code"].strip() for e in a["examples"]):
+            a["examples"].append(ex)
+    year = max([x.get("year") or 0 for x in b["sources"]] or [0])
+    a["variants"] = (a["variants"] + [{"answer": b["answer"], "question": b["question"], "year": year,
+                                       "book": (b["sources"] or [{}])[0].get("book", "")}] + b["variants"])[:12]
+    a["verify"] += [v for v in b.get("verify", []) if v not in a["verify"]]
+    a["outdated"] = a.get("outdated") or b.get("outdated")
+    a["links"] = [lk for lk in a.get("links", []) + b.get("links", []) if lk["to"] not in (keep, drop)]
+    for it in st.items.values():
+        for lk in it.get("links", []):
+            if lk["to"] == drop:
+                lk["to"] = keep
+    st.aliases[drop] = keep
+    for k, v in list(st.aliases.items()):
+        if v == drop:
+            st.aliases[k] = keep
+    st.topic_count[b["topic"]] -= 1
+    return True
 
 
 def _topic_sig(its: List[dict]) -> str:
@@ -1009,31 +1102,40 @@ def step_links(st: State) -> None:
         lst = "\n".join(f"- {it['key']}: {it['question'][:140]}" for it in its)
         return job, K.llm_json(system, f"TOPIC: {t}\n\nITEMS OF THE TOPIC:\n{lst}\n\nOTHER ITEMS:\n" + "\n".join(others[:120]),
                                max_tokens=5000)
-    t0, n, added = time.time(), 0, 0
+    t0, n, added, same = time.time(), 0, 0, 0
     with ThreadPoolExecutor(PARALLEL) as ex:
         for f in as_completed([ex.submit(work, j) for j in todo]):
             n += 1
             with contextlib.suppress(Exception):
                 (t, its), data = f.result()
                 with _lock:
+                    for pair in (data.get("same", []) if isinstance(data, dict) else []):
+                        if isinstance(pair, list) and len(pair) == 2:
+                            k1, k2 = st.resolve(pair[0]), st.resolve(pair[1])
+                            if k1 in st.items and k2 in st.items and (st.items[k1]["topic"] == t or st.items[k2]["topic"] == t):
+                                same += merge_items(st, k1, k2)
+                    its = [it for it in its if it["key"] in st.items]
                     for it in its:
                         it["links"] = []
                     for ln in (data.get("links", []) if isinstance(data, dict) else []):
                         if not isinstance(ln, dict):
                             continue
-                        a, b, ty = norm_key(ln.get("from")), norm_key(ln.get("to")), str(ln.get("type", "")).lower()
+                        a, b, ty = st.resolve(ln.get("from")), st.resolve(ln.get("to")), str(ln.get("type", "")).lower()
                         if a in st.items and b in st.items and a != b and ty in LINK_TYPES and st.items[a]["topic"] == t:
                             lk = st.items[a].setdefault("links", [])
                             if {"type": ty, "to": b} not in lk and len(lk) < 6:
                                 lk.append({"type": ty, "to": b})
                                 added += 1
-                    done[t] = _topic_sig(its)
+                    done[t] = _topic_sig([it for it in st.items.values() if it["topic"] == t])
                     _atomic_write(done_f, json.dumps(done, ensure_ascii=False))
                 st.save()
-            status_line(f"[{n}/{len(todo)}] links · {added} relations · {n / max(time.time() - t0, 1) * 60:.0f} topics/min")
+            status_line(f"[{n}/{len(todo)}] links · {added} relations · {same} duplicates merged · "
+                        f"{n / max(time.time() - t0, 1) * 60:.0f} topics/min")
     print(file=sys.stderr)
     st.save(True)
-    say(f"   ✅ links: {added} relations")
+    say(f"   ✅ links: {added} relations · {same} items were the same knowledge under another key → merged")
+    if same:
+        step_merge(st)
 
 
 def _toposort(nodes: List[str], edges: Dict[str, set], tie) -> List[str]:
@@ -1050,9 +1152,11 @@ def _toposort(nodes: List[str], edges: Dict[str, set], tie) -> List[str]:
 
 def learning_order(st: State, mp: Dict[str, Tuple[str, str]]) -> List[Tuple[str, str]]:
     """(section, topic) in learning order: a topic comes after the topics its items need."""
-    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items()}
+    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items() if "off_topic" not in it["flags"]}
     edges: Dict[Tuple[str, str], set] = defaultdict(set)
     for k, it in st.items.items():
+        if k not in place:
+            continue
         for lk in it.get("links", []):
             if lk["type"] == "requires" and lk["to"] in place and place[lk["to"]] != place[k]:
                 edges[place[k]].add(place[lk["to"]])
@@ -1060,16 +1164,39 @@ def learning_order(st: State, mp: Dict[str, Tuple[str, str]]) -> List[Tuple[str,
                 edges[place[k]].add(place[lk["to"]])
     nodes = sorted(set(place.values()))
     size = Counter(place.values())
-    return _toposort(nodes, edges, lambda n: (-size[n], n))
+    lv = section_levels(st, mp)
+    return _toposort(nodes, edges, lambda n: (lv.get(n[0], 3), -size[n], n))
+
+
+LEVEL_SYSTEM = """You order the sections of a knowledge base for a learner, from the basics to the advanced.
+Give every section a level: 1 = first things a beginner must know, 2 = core, 3 = intermediate, 4 = advanced,
+5 = specialised / optional. Answer ONLY with JSON: {"levels": {"<section>": 1}}"""
+
+
+def section_levels(st: State, mp) -> Dict[str, int]:
+    f = st.dir / "sections.json"
+    lv: Dict[str, int] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    secs = sorted({mp.get(it["topic"], ("Other", it["topic"]))[0] for it in st.items.values()})
+    missing = [x for x in secs if x not in lv]
+    if missing:
+        with contextlib.suppress(Exception):
+            data = K.llm_json(LEVEL_SYSTEM, f"DOMAIN: {st.domain}\nSECTIONS:\n" + "\n".join(secs), max_tokens=2000)
+            for k, v in (data.get("levels", {}) if isinstance(data, dict) else {}).items():
+                with contextlib.suppress(Exception):
+                    lv[str(k)] = max(1, min(5, int(v)))
+        for x in missing:
+            lv.setdefault(x, 3)
+        _atomic_write(f, json.dumps(lv, ensure_ascii=False, indent=1))
+    return lv
 
 
 def write_map(st: State, order: List[Tuple[str, str]], files: Dict[Tuple[str, str], str], mp) -> None:
     """map.md – the domain as a diagram (Mermaid): sections, topics, and which topic needs which."""
-    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items()}
+    place = {k: mp.get(it["topic"], ("Other", it["topic"])) for k, it in st.items.items() if "off_topic" not in it["flags"]}
     w: Counter = Counter()
     for k, it in st.items.items():
         for lk in it.get("links", []):
-            if lk["type"] == "requires" and lk["to"] in place and place[lk["to"]] != place[k]:
+            if k in place and lk["type"] == "requires" and lk["to"] in place and place[lk["to"]] != place[k]:
                 w[(place[lk["to"]], place[k])] += 1
     top = order[:80]
     ids = {t: f"t{i}" for i, t in enumerate(top)}
@@ -1152,11 +1279,14 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
     pages.mkdir(parents=True, exist_ok=True)
     tree: Dict[str, Dict[str, List[dict]]] = defaultdict(lambda: defaultdict(list))
     for it in st.items.values():
+        if "off_topic" in it["flags"]:
+            continue                       # not about this domain – listed in review.md only
         sec, top = mp.get(it["topic"], ("Other", it["topic"]))
         tree[sec][top].append(it)
     order = learning_order(st, mp)
     files = {t: f"{n:03d}_{_slug(t[1])}.md" for n, t in enumerate(order, 1)}
-    page_of = {it["key"]: files[mp.get(it["topic"], ("Other", it["topic"]))] for it in st.items.values()}
+    page_of = {it["key"]: files[mp.get(it["topic"], ("Other", it["topic"]))] for it in st.items.values()
+               if "off_topic" not in it["flags"]}
     for (sec, top), fn in files.items():
         its = _item_order(tree[sec][top])
         L = [f"# {top}", "", f"_{sec} · {len(its)} items · step {order.index((sec, top)) + 1} of {len(order)} in the learning path_", ""]
@@ -1227,6 +1357,9 @@ def review(st: State) -> None:
         r = it.get("review", {})
         L += [f"- `{it['key']}` – **{r.get('verdict')}**: {r.get('problem', '')}  ",
               f"  answer now: {it['answer'][:200]}  ", f"  suggested: {r.get('correction', '')[:300]}"]
+    off = [it for it in st.items.values() if "off_topic" in it["flags"]]
+    L += ["", f"## Not about this domain – left out of pages and cards ({len(off)})", ""]
+    L += [f"- `{it['key']}` – {it['answer'][:150]}" for it in off[:500]]
     L += ["", "## Books disagree", ""]
     L += [f"- `{it['key']}` – {it.get('conflict', '')}" for it in conf[:500]]
     fixed = [it for it in st.items.values() if it.get("book_error")]
@@ -1256,7 +1389,8 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
     rank = {t: n for n, t in enumerate(order, 1)}
     by_topic: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
     for it in st.items.values():
-        by_topic[mp.get(it["topic"], ("Other", it["topic"]))].append(it)
+        if "off_topic" not in it["flags"]:
+            by_topic[mp.get(it["topic"], ("Other", it["topic"]))].append(it)
     for it in [x for t in order for x in _item_order(by_topic[t])]:
         sec, top = mp.get(it["topic"], ("Other", it["topic"]))
         # id stays the topic slug (Anki keeps the review history by it); the file name carries the learning order

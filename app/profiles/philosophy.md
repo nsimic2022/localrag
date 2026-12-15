@@ -17,6 +17,7 @@ questions: Which idea or distinction is introduced, and what does it mean exactl
 - Quotes: at most one short sentence, only when the exact wording matters, always with the author.
 
 ## ROLE: EXTRACTOR
+- Statistics or tables: one item per subject with its most useful numbers, not one item per table row.
 - Write arguments as numbered premises and a conclusion in the example.
 - Questions should test understanding ("What is the difference between …", "Why does … reject …"), not memory of
   page details.

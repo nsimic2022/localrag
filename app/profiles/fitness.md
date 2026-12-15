@@ -17,6 +17,7 @@ questions: Which exercise, how exactly is it done (setup, execution, cues), whic
 - Safety and contraindications are always kept in full. No medical diagnosis or treatment advice.
 
 ## ROLE: EXTRACTOR
+- Statistics or tables: one item per subject with its most useful numbers, not one item per table row.
 - One item per exercise with its key cues; separate items for important variations and common mistakes.
 - Exercise images are stored by the converter; mention "(figure: …)" in the answer when the text points to one.
 

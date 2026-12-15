@@ -23,6 +23,10 @@ questions: What exactly is defined or measured, and how is it calculated? What a
 - For a pattern: how it looks, what confirms it, where the target and the stop usually go, how it fails.
 - For a strategy: one item for the whole rule set, plus items for rules that are useful on their own.
 - Put calculations into the example with real numbers (e.g. EUR/USD, 0.5 lot, 20-pip stop).
+- Statistics tables (e.g. Bulkowski's pattern statistics): ONE item per pattern with its most useful numbers (failure
+  rate, average move, best conditions, bull vs bear market) – not one item per table row or per statistic.
+- Skip general programming and tool setup (installing Python, Jupyter, numpy/pandas basics, SSL, IDEs). Keep code
+  only when it is trading knowledge itself: an indicator calculation, a backtest rule, an order or risk function.
 
 ## ROLE: REVIEWER
 - Check formulas and the arithmetic of every example (pip value, lot size, margin, risk-reward).

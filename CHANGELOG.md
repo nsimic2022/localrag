@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **Destileria profiles** (`app/profiles/`): tech, trading, fitness, philosophy, psychology, general – item kinds, what to ask the text, extra rules per role, what a good example is, whether examples run in Docker. Chosen by folder name, or `--profile` / panel menu (remembered per domain).
 - **Links between items** (new LINKS step): requires, alternative_to, replaced_by, part_of, see_also. Pages, index and Anki cards follow a **learning path** (prerequisites first); `map.md` draws the domain as a Mermaid diagram.
+- Destileria **second look** at every chunk (finds what the first pass missed), **merging of the same knowledge under two keys** (aliases keep later confirmations), **off-topic** items kept out of pages/cards, unified topic spelling and kinds, sections ordered from basics to advanced in the learning path.
 - `--sample N` and the panel button *Try Destileria on a sample* for a quick trial run; `--profiles` lists profiles and domains.
 
 ### Changed

@@ -18,6 +18,7 @@ questions: Which effect, theory or technique is described, and what exactly does
 - No diagnosis or treatment advice for a person; techniques are described as methods, not prescriptions.
 
 ## ROLE: EXTRACTOR
+- Statistics or tables: one item per subject with its most useful numbers, not one item per table row.
 - For a technique: when to use it, the steps, and what it is meant to change.
 - For a finding: the claim, the evidence, and the condition under which it holds.
 
