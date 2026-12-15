@@ -42,3 +42,33 @@ def test_parse_error_reports_syntax_error():
 
 def test_pep8_formats_code():
     assert c.pep8("x=1\ny =[1,2]\n") == "x = 1\ny = [1, 2]"
+
+
+def test_typographic_hyphen_line_breaks_are_joined_but_compounds_kept():
+    text = ("Some claim it is per‐ sonal and ephem‐\neral. Use the command‐line tool, a built‐in one.\n"
+            "Later the command‐ line again and built‐\nin again.\n")
+    out, n = c.fix_hyphens(text)
+    assert "personal" in out and "ephemeral" in out
+    assert out.count("command-line") == 2 and out.count("built-in") == 2
+    assert "‐" not in out and n == 2
+
+
+def test_ascii_hyphen_at_line_end_keeps_real_compounds():
+    out, _ = c.clean_markdown("We use a built-in parser here. Every\nbuilt-\nin parser is fast, and the ex-\necutes part runs.\n")
+    assert "built-in parser is fast" in out and "executes" in out
+
+
+def test_already_cleaned_book_gets_only_the_hyphen_patch(tmp_path, monkeypatch):
+    import json
+    import books_mcp_server as b
+    docs, db = tmp_path / "Documents", tmp_path / "RAG_DB"
+    (docs / "archi").mkdir(parents=True)
+    db.mkdir()
+    f = docs / "archi" / "SRE.md"
+    f.write_text(f"<!-- cleaned: {c.VERSION} -->\n# Foreword\n\nIt is per‐ sonal, a built‐in tool.\n", encoding="utf-8")
+    (db / "_progress.json").write_text(json.dumps({"archi/SRE.md": 12, "archi/Other.md": 3}))
+    monkeypatch.setattr(b, "OUTPUT_DIR", docs)
+    monkeypatch.setattr(b, "RAG_DB_PATH", db)
+    assert b.clean_file(f).startswith("hyphens fixed: 1")
+    assert "It is personal, a built-in tool." in f.read_text(encoding="utf-8")
+    assert json.loads((db / "_progress.json").read_text()) == {"archi/Other.md": 3}     # re-ingested next build

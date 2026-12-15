@@ -8,7 +8,9 @@ Used by books_mcp_server.py:
   * for ALL .md (new and old): clean_markdown(text) – no model:
       - page numbers, repeated headers/footers, watermarks (www.it-ebooks.info) -> removed
       - OCR garbage (covers) -> removed
-      - hyphenated words ("ex-\\necutes") and broken sentences -> joined
+      - hyphenated words ("ex-\\necutes", also with the typographic hyphen U+2010 of O'Reilly PDFs) and broken
+        sentences -> joined; real compounds ("command-line", "built-in") keep their hyphen
+      - typographic hyphens U+2010/U+2011 -> "-" (so a search for "command-line" finds them)
       - unmarked code -> ```python / ```text blocks
       - "Chapter 6 Title", "2.3. Heading" -> ## / ### headings
   * fix_code_blocks(text, llm) – sends ONLY broken Python code (lost indentation) to the model (Qwen)
@@ -518,7 +520,10 @@ def join_prose(lines: List[str]) -> List[str]:
                                           and not ln.lstrip().startswith(("#", "```", "<!--", "|", ">", "![")))):
             p = prev.rstrip()
             if re.search(r"[A-Za-z]-$", p) and re.match(r"\s*[a-z]", ln):          # hyphenated word
-                out[-1] = p[:-1] + ln.lstrip()
+                a, b = re.search(r"([A-Za-z]+)-$", p).group(1), re.match(r"\s*([a-z]+)", ln).group(1)
+                keep = f"{a}-{b}".lower() in _COMPOUNDS                              # "built-\nin" stays "built-in"
+                out[-1] = p if keep else p[:-1]
+                out[-1] += ln.lstrip()
                 continue
             if len(p) < 0.5 * full and len(ln.strip()) < 0.5 * full:              # run of short lines (program output, menu)
                 out.append(ln)
@@ -796,6 +801,29 @@ def unbreak_word_lines(text: str) -> Tuple[str, int]:
     return "\n".join(out), joined
 
 
+_COMPOUNDS: set = set()          # hyphenated words that appear inside a line in this book (real compounds)
+
+
+def fix_hyphens(text: str) -> Tuple[str, int]:
+    """O'Reilly-style PDFs use the typographic hyphen U+2010; a word broken at the line end then shows up as
+    "per‐ sonal" or "per‐\nsonal". Joins those (keeping the hyphen of real compounds seen elsewhere in the book)
+    and turns every remaining U+2010/U+2011 into "-" so search and code work."""
+    global _COMPOUNDS
+    _COMPOUNDS = {m.group(0).lower().replace("\u2010", "-").replace("\u2011", "-")
+                  for m in re.finditer(r"[A-Za-z]+[-\u2010\u2011][A-Za-z]+", text)}
+    n = 0
+
+    def join(m):
+        nonlocal n
+        a, b = m.group(1), m.group(2)
+        if f"{a}-{b}".lower() in _COMPOUNDS:
+            return f"{a}-{b}"
+        n += 1
+        return a + b
+    text = re.sub(r"([A-Za-z]+)[\u2010\u2011](?:[ \t]+|[ \t]*\n[ \t]*)([a-z]+)", join, text)
+    return text.replace("\u2010", "-").replace("\u2011", "-"), n
+
+
 def clean_markdown(text: str) -> Tuple[str, Dict[str, int]]:
     """Complete cleanup without a model. Idempotent (a file with the MARKER is not touched)."""
     if is_cleaned(text[:600]):
@@ -813,6 +841,9 @@ def clean_markdown(text: str) -> Tuple[str, Dict[str, int]]:
     for a, b in (("\u00ad", ""), ("\ufb01", "fi"), ("\ufb02", "fl"), ("\ufb00", "ff"), ("\ufb03", "ffi"),
                  ("\ufb04", "ffl"), ("\u00a0", " "), ("\u200b", ""), ("\ufeff", ""), ("\u2009", " "), ("\t", "    ")):
         text = text.replace(a, b)
+    text, n_hy = fix_hyphens(text)
+    if n_hy:
+        stats["hyphenated_words_joined"] = n_hy
     text = re.sub(r"(?im)^\s*(this page (is )?intentionally left blank\.?|page \d+ of \d+)\s*$", "", text)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)          # control characters from the PDF
     text, s1 = strip_headers(text)

@@ -1491,12 +1491,29 @@ def _clean_llm():
     return _llm_text if _CLEAN_LLM_OK else None
 
 
+def _rag_forget(path: Path) -> None:
+    """The text of a file changed: remove it from RAG_DB\\_progress.json so build_rag_db.py ingests it again."""
+    with contextlib.suppress(Exception):
+        pf = RAG_DB_PATH / "_progress.json"
+        done = json.loads(pf.read_text(encoding="utf-8"))
+        rel = str(path.relative_to(OUTPUT_DIR))
+        if done.pop(rel, None) is not None:
+            pf.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+
+
 def clean_file(path: Path, use_llm: bool = True, force: bool = False, progress=None) -> str:
     """Cleans one .md in place. Returns short statistics."""
     if clean_md is None:
         return "clean_md.py not found"
     text = path.read_text(encoding="utf-8", errors="replace")
     head = text[:600]
+    if not force and clean_md.is_cleaned(head, clean_md.VERSION) and ("\u2010" in text or "\u2011" in text):
+        # light patch for books already cleaned: only the typographic hyphens (no full re-clean)
+        text, n = clean_md.fix_hyphens(text)
+        path.write_text(text, encoding="utf-8")
+        _rag_forget(path)
+        if not (use_llm and ("no-llm" in head or "bez-llm" in head)):
+            return f"hyphens fixed: {n} broken words joined"
     old_version = clean_md.is_cleaned(head) and not clean_md.is_cleaned(head, clean_md.VERSION)
     if force or old_version:
         orig = _original_from_archive(path)          # best: start from the original in the ZIP
@@ -1628,6 +1645,8 @@ def clean_existing(domain: str = "", limit: int = 0, use_llm: bool = True, force
                 head = f.read(600)
             if (force or not clean_md.is_cleaned(head) or (use_llm and ("no-llm" in head[:600] or "bez-llm" in head[:600]))
                     or not clean_md.is_cleaned(head, clean_md.VERSION)):
+                todo.append(p)
+            elif "\u2010" in p.read_text(encoding="utf-8", errors="replace"):     # typographic hyphens (O'Reilly)
                 todo.append(p)
     if limit:
         todo = todo[:limit]
