@@ -824,6 +824,69 @@ def fix_hyphens(text: str) -> Tuple[str, int]:
     return text.replace("\u2010", "-").replace("\u2011", "-"), n
 
 
+_MOJI = re.compile(r"â€|Ã[\u00a0-\u00bf]|Â[\u00a0-\u00bf]")
+_PRIVATE = re.compile("[\ue000-\uf8ff]")
+_SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z] ){3,}[A-Za-z](?![A-Za-z])")
+_ASCII_BROKEN = re.compile(r"\b([A-Za-z]{2,})- ([a-z]{2,})\b")
+_NOT_BROKEN_AFTER = {"and", "or", "to", "the", "of", "in", "as", "vs", "nor", "but", "than", "versus"}
+
+
+def light_fixes(text: str) -> Tuple[str, Dict[str, int]]:
+    """Character-level fixes that are safe on any text, also on books cleaned earlier (no LLM, no re-clean):
+    typographic hyphens, soft hyphens and zero-width characters, mojibake (with ftfy if installed), icon-font
+    characters, letter-spaced words ("S U M M A R Y") and words broken as "confer- ence"."""
+    st: Dict[str, int] = {}
+    text, n = fix_hyphens(text)
+    if n:
+        st["hyphenated_words_joined"] = n
+    n = sum(text.count(c) for c in ("\u00ad", "\u200b", "\u200c", "\u2060", "\ufeff"))
+    if n:
+        for c in ("\u00ad", "\u200b", "\u200c", "\u2060", "\ufeff"):
+            text = text.replace(c, "")
+        st["invisible_chars_removed"] = n
+    if _MOJI.search(text):
+        try:
+            import ftfy
+            paras = text.split("\n\n")
+            fixed = [ftfy.fix_encoding(x) if _MOJI.search(x) else x for x in paras]
+            n = sum(1 for a, b in zip(paras, fixed) if a != b)
+            if n:
+                text = "\n\n".join(fixed)
+                st["mojibake_paragraphs_fixed"] = n
+        except ImportError:
+            pass
+    n = len(_PRIVATE.findall(text))
+    if n:
+        text = _PRIVATE.sub("", text)
+        st["icon_chars_removed"] = n
+    prose_part = re.sub(r"```.*?```", " ", text, flags=re.S)
+    vocab = Counter(w.lower() for w in re.findall(r"[A-Za-z]{3,}", prose_part))
+    k = 0
+
+    def spaced(m):
+        nonlocal k
+        w = m.group(0).replace(" ", "")
+        if vocab.get(w.lower(), 0) >= (1 if w.isupper() else 2):        # "S U M M A R Y" when "summary" is a word here
+            k += 1
+            return w
+        return m.group(0)
+
+    def broken(m):
+        nonlocal k
+        a, b = m.group(1), m.group(2)
+        if b.lower() in _NOT_BROKEN_AFTER or f"{a}-{b}".lower() in _COMPOUNDS or vocab.get((a + b).lower(), 0) < 1:
+            return m.group(0)
+        k += 1
+        return a + b
+    parts = re.split(r"(```.*?```)", text, flags=re.S)             # never inside code blocks
+    for i in range(0, len(parts), 2):
+        parts[i] = _ASCII_BROKEN.sub(broken, _SPACED.sub(spaced, parts[i]))
+    text = "".join(parts)
+    if k:
+        st["broken_words_joined"] = k
+    return text, st
+
+
 def clean_markdown(text: str) -> Tuple[str, Dict[str, int]]:
     """Complete cleanup without a model. Idempotent (a file with the MARKER is not touched)."""
     if is_cleaned(text[:600]):
@@ -841,9 +904,8 @@ def clean_markdown(text: str) -> Tuple[str, Dict[str, int]]:
     for a, b in (("\u00ad", ""), ("\ufb01", "fi"), ("\ufb02", "fl"), ("\ufb00", "ff"), ("\ufb03", "ffi"),
                  ("\ufb04", "ffl"), ("\u00a0", " "), ("\u200b", ""), ("\ufeff", ""), ("\u2009", " "), ("\t", "    ")):
         text = text.replace(a, b)
-    text, n_hy = fix_hyphens(text)
-    if n_hy:
-        stats["hyphenated_words_joined"] = n_hy
+    text, s_light = light_fixes(text)
+    stats.update(s_light)
     text = re.sub(r"(?im)^\s*(this page (is )?intentionally left blank\.?|page \d+ of \d+)\s*$", "", text)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)          # control characters from the PDF
     text, s1 = strip_headers(text)

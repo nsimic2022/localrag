@@ -1507,13 +1507,15 @@ def clean_file(path: Path, use_llm: bool = True, force: bool = False, progress=N
         return "clean_md.py not found"
     text = path.read_text(encoding="utf-8", errors="replace")
     head = text[:600]
-    if not force and clean_md.is_cleaned(head, clean_md.VERSION) and ("\u2010" in text or "\u2011" in text):
-        # light patch for books already cleaned: only the typographic hyphens (no full re-clean)
-        text, n = clean_md.fix_hyphens(text)
-        path.write_text(text, encoding="utf-8")
-        _rag_forget(path)
-        if not (use_llm and ("no-llm" in head or "bez-llm" in head)):
-            return f"hyphens fixed: {n} broken words joined"
+    if not force and clean_md.is_cleaned(head, clean_md.VERSION):
+        # light patch for books already cleaned: character-level fixes only (no full re-clean, no LLM)
+        fixed, lst = clean_md.light_fixes(text)
+        if fixed != text:
+            text = fixed
+            path.write_text(text, encoding="utf-8")
+            _rag_forget(path)
+            if not (use_llm and ("no-llm" in head or "bez-llm" in head)):
+                return "text fixes: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in lst.items())
     old_version = clean_md.is_cleaned(head) and not clean_md.is_cleaned(head, clean_md.VERSION)
     if force or old_version:
         orig = _original_from_archive(path)          # best: start from the original in the ZIP
@@ -1646,8 +1648,10 @@ def clean_existing(domain: str = "", limit: int = 0, use_llm: bool = True, force
             if (force or not clean_md.is_cleaned(head) or (use_llm and ("no-llm" in head[:600] or "bez-llm" in head[:600]))
                     or not clean_md.is_cleaned(head, clean_md.VERSION)):
                 todo.append(p)
-            elif "\u2010" in p.read_text(encoding="utf-8", errors="replace"):     # typographic hyphens (O'Reilly)
-                todo.append(p)
+            else:                                    # cleaned with the current rules: only if a light fix applies
+                t = p.read_text(encoding="utf-8", errors="replace")
+                if clean_md.light_fixes(t)[0] != t:
+                    todo.append(p)
     if limit:
         todo = todo[:limit]
     if not todo:

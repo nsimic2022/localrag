@@ -190,8 +190,16 @@ ACTIONS = {
                       when="After reviewing.", why="Clean database – one best copy per book.",
                       cmd=lambda p: [PY, BOOKS, "--duplicates-apply"]),
     # 3 – cleanup
+    "text_check": dict(section="3", name="Check text quality (all books)", duration="2–5 min",
+                       what="Reads every book and lists what is wrong in the text, with examples: words broken at line ends "
+                            "(\"per‐ sonal\"), wrong characters (\"donâ€™t\", \"�\"), letter-spaced words, left-over page headers, "
+                            "merged paragraphs, bad OCR. Each book gets a score; the worst are listed first.",
+                       when="After converting new books, or when search finds strange text.",
+                       why="See which books are bad – and which problems the cleanup fixes by itself. Read-only.",
+                       cmd=lambda p: [PY, str(APP / "text_check.py")], file=f"{REPORTS.name}/text_quality.md"),
     "clean": dict(section="3", name="Clean up existing Markdown", duration="~1.5 min per book that needs it", vpn=True, stages="clean",
-                  what="Checks ALL books and cleans only those not yet processed with the latest rules (from the originals); re-adds them to RAG.",
+                  what="Checks ALL books and cleans only those not yet processed with the latest rules (from the originals); re-adds them to RAG. "
+                       "Books cleaned earlier only get the quick text fixes (broken words, wrong characters) – no LLM needed for those.",
                   when="Once, or after a new rules version. Already cleaned files are skipped.",
                   why="Clean text and valid code → better search and better encyclopedia.",
                   cmd=lambda p: [PY, BOOKS, "--clean-existing"]),

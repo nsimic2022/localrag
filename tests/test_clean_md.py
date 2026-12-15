@@ -69,6 +69,35 @@ def test_already_cleaned_book_gets_only_the_hyphen_patch(tmp_path, monkeypatch):
     (db / "_progress.json").write_text(json.dumps({"archi/SRE.md": 12, "archi/Other.md": 3}))
     monkeypatch.setattr(b, "OUTPUT_DIR", docs)
     monkeypatch.setattr(b, "RAG_DB_PATH", db)
-    assert b.clean_file(f).startswith("hyphens fixed: 1")
+    assert b.clean_file(f) == "text fixes: hyphenated words joined 1"
     assert "It is personal, a built-in tool." in f.read_text(encoding="utf-8")
     assert json.loads((db / "_progress.json").read_text()) == {"archi/Other.md": 3}     # re-ingested next build
+
+
+def test_light_fixes_on_already_cleaned_text():
+    text = ("S U M M A R Y\n\nThis summary is about the confer- ence and its pre- and post-processing. Use the\n"
+            "soft­hyphen and zero​width chars. A conference talk. Icon  here. "
+            "It doesnâ\u0080\u0099t work.\n\n```python\nx = a- b\n```\n")
+    out, st = c.light_fixes(text)
+    assert out.startswith("SUMMARY")
+    assert "the conference and its pre- and post-processing" in out
+    assert "softhyphen" in out and "zerowidth" in out and "" not in out
+    assert "x = a- b" in out                                   # code untouched
+    assert st["broken_words_joined"] == 2 and st["invisible_chars_removed"] == 2 and st["icon_chars_removed"] == 1
+
+
+def test_mojibake_is_repaired_when_ftfy_is_installed():
+    pytest = __import__("pytest")
+    pytest.importorskip("ftfy")
+    out, st = c.light_fixes("It doesnâ\u0080\u0099t matter, cafÃ© is open.\n")
+    assert "doesn’t" in out and "café" in out and st["mojibake_paragraphs_fixed"] == 1
+
+
+def test_text_check_finds_and_counts_problems(tmp_path):
+    import text_check as t
+    txt = ("Google is big. It is per‐ sonal and personal. The confer- ence, a conference.\n\n"
+           + "Running Header\n" * 13 + "end.Next sentence here. S U M M A R Y �\n")
+    r = t.check_text(txt)
+    for k in ("broken_hyphen", "repeated_line", "no_space", "letter_spaced", "replacement"):
+        assert r["counts"][k] >= 1, k
+    assert r["counts"]["broken_hyphen"] == 2 and r["score"] > 10
