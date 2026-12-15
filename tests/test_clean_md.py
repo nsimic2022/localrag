@@ -83,7 +83,7 @@ def test_light_fixes_on_already_cleaned_text():
     assert "the conference and its pre- and post-processing" in out
     assert "softhyphen" in out and "zerowidth" in out and "" not in out
     assert "x = a- b" in out                                   # code untouched
-    assert st["broken_words_joined"] == 2 and st["invisible_chars_removed"] == 2 and st["icon_chars_removed"] == 1
+    assert st["broken_words_joined"] == 2 and st["invisible_chars_removed"] == 2 and st["symbol_font_chars_fixed"] == 1
 
 
 def test_mojibake_is_repaired_when_ftfy_is_installed():
@@ -96,8 +96,20 @@ def test_mojibake_is_repaired_when_ftfy_is_installed():
 def test_text_check_finds_and_counts_problems(tmp_path):
     import text_check as t
     txt = ("Google is big. It is per‐ sonal and personal. The confer- ence, a conference.\n\n"
-           + "Running Header\n" * 13 + "end.Next sentence here. S U M M A R Y �\n")
+           + "Running Header\n" * 13 + "end.Next sentence here, a summary. S U M M A R Y �\n")
     r = t.check_text(txt)
     for k in ("broken_hyphen", "repeated_line", "no_space", "letter_spaced", "replacement"):
         assert r["counts"][k] >= 1, k
     assert r["counts"]["broken_hyphen"] == 2 and r["score"] > 10
+
+
+def test_symbol_font_greek_and_math_are_mapped_back_and_dot_leaders_fixed():
+    out, st = c.light_fixes("learning rate , sum  x   and f/x\n\nPreface����� 7\n")
+    assert "learning rate η, sum ∑ x ≤ ∞ and ∂f/∂x" in out
+    assert "Preface … 7" in out and st["dot_leaders_fixed"] == 1
+
+
+def test_text_check_ignores_other_scripts_and_formula_letters():
+    import text_check as t
+    r = t.check_text("Это книга о Docker и контейнерах. Variables a b c d and x y z w are fine.\n" * 5)
+    assert r["counts"].get("garbage", 0) == 0 and r["counts"].get("letter_spaced", 0) == 0

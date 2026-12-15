@@ -12,10 +12,11 @@ Checks (outside code blocks):
   typo_hyphen     typographic hyphen U+2010/U+2011 left in the text: "command‐line"   (fixed by cleanup)
   mojibake        text decoded with the wrong code page: "donâ€™t", "Ã©"               (fixed by cleanup)
   letter_spaced   "S U M M A R Y", "C h a p t e r"                                    (fixed by cleanup)
-  replacement     U+FFFD "�" – the PDF had no character map, the letter is lost         (re-convert / OCR)
-  private_use     icon-font characters (U+E000–F8FF) that show as boxes                (removed by cleanup)
-  no_space        missing space after a sentence: "end.Next"                           (report only)
-  glued_words     very long "words" made of several words: "thequickbrownfox"           (report only)
+  dot_leaders     "Preface����" – dot leaders of a table of contents                    (fixed by cleanup)
+  replacement     single U+FFFD "�" – the PDF had no character map, a letter is lost    (re-convert with OCR)
+  private_use     Symbol-font / icon characters (U+E000–F8FF) that show as boxes        (cleanup maps Greek/math back)
+  no_space        missing space after a sentence: "end.Next"                           (info, not scored)
+  glued_words     very long "words" made of several words: "thequickbrownfox"           (info, not scored)
   repeated_line   a short line repeated many times – a running header/footer left over (report only)
   long_paragraph  a "paragraph" of more than 6,000 characters – paragraphs merged       (report only)
   garbage         tokens that are mostly symbols – bad OCR                             (report only)
@@ -46,11 +47,12 @@ PRIVATE = re.compile("[-]")
 TYPO_HY = re.compile(r"[A-Za-z][‐‑][A-Za-z]")
 BROKEN_TYPO = re.compile(r"\b([A-Za-z]+)[‐‑] +([a-z]+)\b")
 BROKEN_ASCII = re.compile(r"\b([A-Za-z]{2,})- ([a-z]{2,})\b")
-GARBAGE = re.compile(r"(?<!\S)[^\sA-Za-z0-9]{0,2}(?:[^\sA-Za-z0-9.,;:'\"()\-]{3,})\S*")
+GARBAGE = re.compile(r"(?<!\S)[^\w\s]{4,}(?!\S)")          # a "word" made only of symbols (letters of any script are fine)
 
-CHECKS = ["broken_hyphen", "typo_hyphen", "mojibake", "letter_spaced", "replacement", "private_use", "no_space",
-          "glued_words", "repeated_line", "long_paragraph", "garbage"]
-FIXED_BY_CLEANUP = {"broken_hyphen", "typo_hyphen", "mojibake", "letter_spaced", "private_use"}
+CHECKS = ["broken_hyphen", "typo_hyphen", "mojibake", "letter_spaced", "dot_leaders", "replacement", "private_use",
+          "repeated_line", "long_paragraph", "garbage", "no_space", "glued_words"]
+FIXED_BY_CLEANUP = {"broken_hyphen", "typo_hyphen", "mojibake", "letter_spaced", "dot_leaders", "private_use"}
+INFO_ONLY = {"no_space", "glued_words"}            # many false alarms (code names in the text) – shown, not scored
 
 
 def prose(text: str) -> str:
@@ -86,11 +88,13 @@ def check_text(text: str, n_examples: int = 4) -> dict:
     for m in MOJIBAKE.finditer(p):
         hit("mojibake", p[max(0, m.start() - 10):m.end() + 10].replace("\n", " "))
     for m in LETTER_SPACED.finditer(p):
-        hit("letter_spaced", m.group(0))
-    n_fffd = p.count("�")
-    if n_fffd:
-        i = p.index("�")
-        hit("replacement", p[max(0, i - 20):i + 20].replace("\n", " "), n_fffd)
+        w = m.group(0).replace(" ", "")
+        if vocab.get(w.lower(), 0) >= (1 if w.isupper() else 2):     # a real word, not formula variables "a b c d"
+            hit("letter_spaced", m.group(0))
+    for m in re.finditer("\ufffd{3,}", p):
+        hit("dot_leaders", p[max(0, m.start() - 20):m.start()].replace("\n", " ") + "\ufffd\ufffd\ufffd")
+    for m in re.finditer("(?<!\ufffd)\ufffd{1,2}(?!\ufffd)", p):
+        hit("replacement", p[max(0, m.start() - 20):m.end() + 20].replace("\n", " "))
     for m in PRIVATE.finditer(p):
         hit("private_use", f"U+{ord(m.group(0)):04X} …{p[max(0, m.start() - 15):m.end() + 15]}…".replace("\n", " "))
     for m in NO_SPACE.finditer(p):
@@ -98,20 +102,21 @@ def check_text(text: str, n_examples: int = 4) -> dict:
     for w, n in vocab.items():
         if len(w) >= 22 and n <= 2 and not re.search(r"(.)\1\1", w):
             hit("glued_words", w, n)
-    lines = Counter(ln.strip() for ln in text.splitlines() if 3 <= len(ln.strip()) <= 60 and not ln.lstrip().startswith(("#", "|", "-", "*", "```", "<!--", "!")))
+    lines = Counter(ln.strip() for ln in p.splitlines() if 3 <= len(ln.strip()) <= 60
+                    and not ln.lstrip().startswith(("#", "|", "-", "*", "!", ">", "•")))
     for ln, n in lines.items():
-        if n >= 12 and not re.fullmatch(r"[\W\d_]+", ln):
+        if n >= 12 and WORD.search(ln) and not re.search(r"[=;{}()\[\]<>]|^\w+:", ln):
             hit("repeated_line", f"{ln} (×{n})")
     for para in re.split(r"\n\s*\n", p):
-        if len(para) > 6000:
+        if len(para) > 6000 and not para.lstrip().startswith("|"):            # tables are long on purpose
             hit("long_paragraph", para[:90].replace("\n", " ") + " …")
     for m in GARBAGE.finditer(p):
         tok = m.group(0)
-        if len(tok) >= 4 and not re.search(r"[=<>/\\|*#+~^%$&@{}\[\]→←–—…•·]", tok):
+        if not re.fullmatch(r"(.)\1+|[-=_*#~.·•…—–|+<>/\\:;!?,()\[\]{}'\"`^%$&@→←↑↓]+", tok):   # rules, arrows, ascii art
             hit("garbage", tok)
     n = max(len(words), 1)
     weight = {"repeated_line": 20, "long_paragraph": 20}
-    score = sum(v * weight.get(k, 1) for k, v in cnt.items()) / n * 10000
+    score = sum(v * weight.get(k, 1) for k, v in cnt.items() if k not in INFO_ONLY) / n * 10000
     return {"words": len(words), "counts": cnt, "examples": dict(ex), "score": round(score, 1)}
 
 
@@ -142,11 +147,12 @@ def report(domain: str = "") -> str:
     L = ["# Text quality of the converted books", "",
          f"{len(rows)} books{' in ' + domain if domain else ''} · 🟢 good {good} · 🟡 look at it {mid} · 🔴 bad {bad}", "",
          "Score = problems per 10,000 words (left-over headers and merged paragraphs count ×20). "
-         "✔ = the next **Clean up existing Markdown** fixes it automatically.", "",
+         "✔ = the next **Clean up existing Markdown** fixes it automatically. *info* = shown, not scored (often code names).", "",
          "## Problems in all books", "", "| Problem | Found | Books | Fixed by cleanup |", "|---|---|---|---|"]
     for k in CHECKS:
         if totals[k]:
-            L.append(f"| {k} | {totals[k]:,} | {books_with[k]} | {'✔' if k in FIXED_BY_CLEANUP else '– report only'} |")
+            L.append(f"| {k} | {totals[k]:,} | {books_with[k]} | "
+                     f"{'✔' if k in FIXED_BY_CLEANUP else 'info' if k in INFO_ONLY else '– report only'} |")
     L += ["", "## Worst books (examples)", ""]
     for f, r in rows[:60]:
         if r["score"] <= 2:

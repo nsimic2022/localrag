@@ -824,6 +824,16 @@ def fix_hyphens(text: str) -> Tuple[str, int]:
     return text.replace("\u2010", "-").replace("\u2011", "-"), n
 
 
+# PDFs typeset with the "Symbol" font put Greek letters and math signs into the private-use area U+F020–U+F0FF
+# (U+F000 + the Symbol-font code). Mapped back to real characters (Adobe Symbol encoding); bracket pieces dropped.
+_SYMBOL = dict(zip(range(0xF020, 0xF100), (
+    " !∀#∃%&∋()∗+,−./0123456789:;<=>?"
+    "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_"
+    "‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼\x00"
+    + "\x00" * 32 +
+    "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵"
+    "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"
+    "◊〈®©™∑\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00〉∫⌠\x00⌡\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")))
 _MOJI = re.compile(r"â€|Ã[\u00a0-\u00bf]|Â[\u00a0-\u00bf]")
 _PRIVATE = re.compile("[\ue000-\uf8ff]")
 _SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z] ){3,}[A-Za-z](?![A-Za-z])")
@@ -834,7 +844,8 @@ _NOT_BROKEN_AFTER = {"and", "or", "to", "the", "of", "in", "as", "vs", "nor", "b
 def light_fixes(text: str) -> Tuple[str, Dict[str, int]]:
     """Character-level fixes that are safe on any text, also on books cleaned earlier (no LLM, no re-clean):
     typographic hyphens, soft hyphens and zero-width characters, mojibake (with ftfy if installed), icon-font
-    characters, letter-spaced words ("S U M M A R Y") and words broken as "confer- ence"."""
+    characters (Symbol-font Greek/math mapped back, other icons dropped), "����" dot leaders, letter-spaced words
+    ("S U M M A R Y") and words broken as "confer- ence"."""
     st: Dict[str, int] = {}
     text, n = fix_hyphens(text)
     if n:
@@ -857,8 +868,12 @@ def light_fixes(text: str) -> Tuple[str, Dict[str, int]]:
             pass
     n = len(_PRIVATE.findall(text))
     if n:
-        text = _PRIVATE.sub("", text)
-        st["icon_chars_removed"] = n
+        text = _PRIVATE.sub(lambda m: _SYMBOL.get(ord(m.group(0)), "").replace("\x00", ""), text)
+        st["symbol_font_chars_fixed"] = n
+    n = len(re.findall("\ufffd{3,}", text))
+    if n:                                              # "Preface����������" = dot leaders of a table of contents
+        text = re.sub(" ?\ufffd{3,} ?", " … ", text)
+        st["dot_leaders_fixed"] = n
     prose_part = re.sub(r"```.*?```", " ", text, flags=re.S)
     vocab = Counter(w.lower() for w in re.findall(r"[A-Za-z]{3,}", prose_part))
     k = 0
