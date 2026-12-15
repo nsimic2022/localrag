@@ -88,17 +88,7 @@ if ($py) {
 }
 
 TITLE "Shortcuts"
-try {
-    $ws = New-Object -ComObject WScript.Shell
-    foreach ($old in @("$MCP\MCP LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\MCP LocalRAG.lnk")) { if (Test-Path $old) { Remove-Item $old } }   # old name
-    foreach ($lnk in @("$MCP\LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\LocalRAG.lnk")) {
-        $sc = $ws.CreateShortcut($lnk)
-        $sc.TargetPath = "$APP\Start_Panel.bat"; $sc.WorkingDirectory = $APP
-        $sc.IconLocation = "$APP\mcp.ico,0"; $sc.WindowStyle = 7
-        $sc.Description = "LocalRAG control panel"; $sc.Save()
-        OK "Shortcut: $lnk"
-    }
-} catch { WARN "Could not create shortcuts: $_" }
+try { & "$APP\make_shortcut.ps1" } catch { WARN "Could not create shortcuts: $_" }
 
 TITLE "Jan settings (Settings -> MCP Servers)"
 Write-Host @"

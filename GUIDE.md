@@ -9,7 +9,7 @@ Updated: 14 December 2026 (cleanup rules: **v7**, embedding model: **multilingua
 
 ## 0. Control panel (the easy way)
 
-**Double-click the shortcut `LocalRAG`** in the project folder (or on the Desktop). The panel opens in its own window at `http://127.0.0.1:8765` (only this computer can reach it).
+**Double-click the shortcut `LocalRAG`** in the project folder (or on the Desktop). No shortcut yet (new computer, or it does not open)? Double-click `app\Make_Shortcut.bat` once – Windows creates it. Without a shortcut: double-click `app\Start_Panel.bat`. If the panel cannot start, a message shows the error (also in `Logs\panel_error.txt`). The panel opens in its own window at `http://127.0.0.1:8765` (only this computer can reach it).
 Keep the black window open while you work: closing it stops the panel and the running job.
 
 - **System** (top): books waiting, cleaned Markdown, LLM server, Docker, free disk space, auto-add to RAG. Dots: 🟢 OK · 🟡 needs attention · 🔴 missing/error · ⚪ not applicable.

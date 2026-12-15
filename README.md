@@ -66,7 +66,7 @@ It deletes nothing and is safe to run again.
 Then:
 
 1. Put books into `Input_Books\<domain>\`, for example `Input_Books\Python\`.
-2. Double-click **LocalRAG**. The control panel opens in its own window.
+2. Double-click **LocalRAG** (if it is missing: `app\Make_Shortcut.bat`). The control panel opens in its own window.
 3. Follow **Next steps** in the panel: *Convert new books*, then *Find duplicates*, then *Build the RAG database*, then *Write the encyclopedia* or *Destileria*.
 
 The panel shows what to run next, and each button explains what it does, when to use it, why, and how long it takes. One job runs at a time, and every job's full output is saved in `Logs\`.
