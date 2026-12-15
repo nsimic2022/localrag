@@ -4,8 +4,9 @@
 # Deletes nothing. Safe to run several times.
 
 $ErrorActionPreference = "Continue"
-$MCP = $PSScriptRoot
-Set-Location $MCP
+$APP = $PSScriptRoot                                   # scripts: MCP\app\
+$MCP = if ((Split-Path $APP -Leaf) -eq "app") { Split-Path $APP -Parent } else { $APP }   # data: MCP\
+Set-Location $APP
 function OK($t)    { Write-Host "  [OK]  $t" -ForegroundColor Green }
 function WARN($t)  { Write-Host "  [!!]  $t" -ForegroundColor Yellow }
 function TITLE($t) { Write-Host "`n== $t ==" -ForegroundColor Cyan }
@@ -16,23 +17,15 @@ try { $py = (& py -3 -c "import sys; print(sys.executable)" 2>$null) } catch {}
 if (-not $py) { try { $py = (& python -c "import sys; print(sys.executable)" 2>$null) } catch {} }
 if ($py) {
     OK "Python: $py"
-    & $py -m pip install --upgrade -r "$MCP\requirements.txt"
+    & $py -m pip install --upgrade -r "$APP\requirements.txt"
     if ($LASTEXITCODE -eq 0) { OK "Python packages installed" } else { WARN "pip install failed – see the error above" }
 } else {
     WARN "Python not found. Install Python 3.12+ from https://www.python.org/downloads/ (tick 'Add to PATH'), then run this script again."
 }
 
-TITLE "Old Serbian folder and file names"
-if ((Test-Path "$MCP\Dokumenti") -or (Test-Path "$MCP\Ulaz_Knjige") -or (Test-Path "$MCP\knjige_mcp_server.py")) {
-    if ($py) {
-        & $py "$MCP\migrate_to_english.py"
-        if ($LASTEXITCODE -eq 0) { OK "Renamed to English" } else { WARN "migrate_to_english.py failed – see above" }
-    } else { WARN "Old names found; run migrate_to_english.py after installing Python" }
-} else { OK "Nothing to rename" }
-
 TITLE "Folders"
 OK $MCP
-foreach ($d in "Input_Books", "Input_Done", "Documents", "RAG_DB", "Models") {
+foreach ($d in "Input_Books", "Input_Done", "Documents", "RAG_DB", "Models", "Logs", "Reports") {
     if (Test-Path "$MCP\$d") { OK "$d exists" } else { New-Item -ItemType Directory "$MCP\$d" | Out-Null; WARN "$d did not exist – created empty" }
 }
 
@@ -72,6 +65,8 @@ if ($env:ZNANJE_KOD_DOCKER -and -not $env:KNOWLEDGE_CODE_DOCKER) {
 TITLE "Docker (optional – code tests in a container)"
 $dk = Get-Command docker -ErrorAction SilentlyContinue
 if ($dk) {
+    & docker image inspect destileria-bash *> $null
+    if ($LASTEXITCODE -ne 0) { WARN "Destileria bash image missing (optional): py app\destileria.py --build-image" }
     & docker image inspect knowledge-code *> $null
     if ($LASTEXITCODE -eq 0) { OK "Docker and the knowledge-code image exist" }
     else {
@@ -83,22 +78,34 @@ if ($dk) {
 
 TITLE "Script check"
 if ($py) {
-    & $py "$MCP\books_mcp_server.py" --check
-    & $py "$MCP\knowledge_mcp_server.py" --check
+    & $py "$APP\books_mcp_server.py" --check
+    & $py "$APP\knowledge_mcp_server.py" --check
 }
+
+TITLE "Shortcuts"
+try {
+    $ws = New-Object -ComObject WScript.Shell
+    foreach ($lnk in @("$MCP\MCP LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\MCP LocalRAG.lnk")) {
+        $sc = $ws.CreateShortcut($lnk)
+        $sc.TargetPath = "$APP\Start_Panel.bat"; $sc.WorkingDirectory = $APP
+        $sc.IconLocation = "$APP\mcp.ico,0"; $sc.WindowStyle = 7
+        $sc.Description = "MCP LocalRAG"; $sc.Save()
+        OK "Shortcut: $lnk"
+    }
+} catch { WARN "Could not create shortcuts: $_" }
 
 TITLE "Jan settings (Settings -> MCP Servers)"
 Write-Host @"
 
   Books        (STDIO)
     Command:    $py
-    Arguments:  $MCP\books_mcp_server.py
+    Arguments:  $APP\books_mcp_server.py
     Env:        JAN_API_URL=$env:JAN_API_URL
                 JAN_MODEL=$env:JAN_MODEL
 
   Knowledge    (STDIO)
     Command:    $py
-    Arguments:  $MCP\knowledge_mcp_server.py
+    Arguments:  $APP\knowledge_mcp_server.py
     Env:        JAN_API_URL=$env:JAN_API_URL
                 JAN_MODEL=$env:JAN_MODEL
 

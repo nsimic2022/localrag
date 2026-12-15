@@ -31,11 +31,13 @@ import threading
 import time
 from pathlib import Path
 
-MCP = Path(__file__).resolve().parent
+APP_DIR = Path(__file__).resolve().parent
+MCP = APP_DIR.parent if APP_DIR.name.lower() == "app" else APP_DIR     # data root
+REP = MCP / "Reports" if (MCP / "Reports").exists() or not (MCP / "_reports").exists() else MCP / "_reports"
 DOK = MCP / "Documents" if (MCP / "Documents").exists() or not (MCP / "Dokumenti").exists() else MCP / "Dokumenti"
 CACHE = MCP / "Models" if (MCP / "Models").exists() or not (MCP / "Modeli").exists() else MCP / "Modeli"
-REPORT = MCP / "_reports" / "embedding_benchmark.md"
-sys.path.insert(0, str(MCP))
+REPORT = REP / "embedding_benchmark.md"
+sys.path.insert(0, str(APP_DIR))
 
 MODELS = {
     "minilm":   {"MODEL_NAME": "Xenova/all-MiniLM-L6-v2", "RAG_DTYPE": "fp32", "opis": "OLD model, comparison only (English, 384) – NOT used for RAG_DB"},
@@ -314,7 +316,7 @@ def report(results: dict, books: list, qs: list, out: Path) -> str:
 
 
 def main():
-    out = Path(arg("--out", str(MCP / "_reports" / "embedding_test")))
+    out = Path(arg("--out", str(REP / "embedding_test")))
     nb, nq = int(arg("--books", "25")), int(arg("--questions", "120"))
     names = arg("--models", "minilm,e5-large,bge-m3").split(",")
     rerank_on = "--no-rerank" not in sys.argv

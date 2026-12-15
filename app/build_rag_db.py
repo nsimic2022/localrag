@@ -25,9 +25,10 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-MCP = Path(__file__).resolve().parent
+APP_DIR = Path(__file__).resolve().parent
+MCP = APP_DIR.parent if APP_DIR.name.lower() == "app" else APP_DIR     # data root
 DOK = MCP / "Documents" if (MCP / "Documents").exists() or not (MCP / "Dokumenti").exists() else MCP / "Dokumenti"
-sys.path.insert(0, str(MCP))
+sys.path.insert(0, str(APP_DIR))
 from embedding_benchmark import Rag  # noqa: E402  (same small MCP client)
 
 MODEL = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")
@@ -128,7 +129,7 @@ def _ingest_one(rag: Rag, p: Path) -> int:
 
 
 def proba():
-    db = MCP / "_reports" / f"rag_speed_test_{datetime.now():%Y%m%d_%H%M%S}"
+    db = (MCP / "Reports" if (MCP / "Reports").exists() or not (MCP / "_reports").exists() else MCP / "_reports") / f"rag_speed_test_{datetime.now():%Y%m%d_%H%M%S}"
     books = sorted((p for p in all_md() if 300_000 < p.stat().st_size < 900_000), key=lambda p: p.stat().st_size)
     books = [books[len(books) // 3], books[2 * len(books) // 3]] if len(books) >= 3 else books[:2]
     if not books:

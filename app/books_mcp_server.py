@@ -82,13 +82,16 @@ logging.basicConfig(
 logger = logging.getLogger("books-ocr")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+# scripts live in MCP\app\, the data (Documents, RAG_DB, …) in MCP\ – also works if the scripts are directly in MCP\
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent if APP_DIR.name.lower() == "app" else APP_DIR
 
 # ---------------------------------------------------------------------------
 # Configuration (env var or default – folders next to the script)
 # ---------------------------------------------------------------------------
 def _dir(new: str, old: str) -> Path:
     """English folder name; the old Serbian one is used only if it still exists and the new one does not."""
-    n, o = SCRIPT_DIR / new, SCRIPT_DIR / old
+    n, o = ROOT_DIR / new, ROOT_DIR / old
     return o if (o.exists() and not n.exists()) else n
 
 
@@ -1317,8 +1320,8 @@ def _find_npx() -> Optional[str]:
         return found
     home = Path.home()
     cands = [Path(r"C:\Program Files\nodejs\npx.cmd"), home / "nodejs" / "npx.cmd",
-             home / "AppData/Roaming/npm/npx.cmd", SCRIPT_DIR / "nodejs" / "npx.cmd"]
-    for root in (home / "nodejs", SCRIPT_DIR / "nodejs"):          # unpacked ZIP: nodejs/node-v24.x-win-x64/npx.cmd
+             home / "AppData/Roaming/npm/npx.cmd", SCRIPT_DIR / "nodejs" / "npx.cmd", ROOT_DIR / "nodejs" / "npx.cmd"]
+    for root in (home / "nodejs", SCRIPT_DIR / "nodejs", ROOT_DIR / "nodejs"):          # unpacked ZIP: nodejs/node-v24.x-win-x64/npx.cmd
         with contextlib.suppress(Exception):
             cands += sorted(root.glob("node-v*/npx.cmd"), reverse=True)
     for cand in cands:
@@ -1417,7 +1420,7 @@ MIN_FREE_GB = float(os.environ.get("MIN_FREE_GB", "8"))
 
 def disk_free_gb() -> float:
     with contextlib.suppress(Exception):
-        return shutil.disk_usage(OUTPUT_DIR if OUTPUT_DIR.exists() else SCRIPT_DIR).free / 1e9
+        return shutil.disk_usage(OUTPUT_DIR if OUTPUT_DIR.exists() else ROOT_DIR).free / 1e9
     return 999.0
 
 
@@ -1532,7 +1535,7 @@ def clean_file(path: Path, use_llm: bool = True, force: bool = False, progress=N
 
 
 ARCHIVE = OUTPUT_DIR / "_original_md.zip"
-REPORTS_DIR = _dir("_reports", "_izvestaji")                      # outside Documents -> not in RAG
+REPORTS_DIR = _dir("Reports", "_reports") if (ROOT_DIR / "Reports").exists() or (ROOT_DIR / "_reports").exists() else _dir("Reports", "_izvestaji")                      # outside Documents -> not in RAG
 REJECTED_JSONL = REPORTS_DIR / "rejected_code.jsonl"
 
 
@@ -2415,7 +2418,7 @@ def _cli(args: List[str]) -> None:
         return
     if "--clean-file" in args:
         raw = Path(args[args.index("--clean-file") + 1])
-        cands = [raw, Path.cwd() / raw, OUTPUT_DIR / raw, SCRIPT_DIR / raw, OUTPUT_DIR.parent / raw]
+        cands = [raw, Path.cwd() / raw, OUTPUT_DIR / raw, SCRIPT_DIR / raw, ROOT_DIR / raw, OUTPUT_DIR.parent / raw]
         p = next((c.resolve() for c in cands if c.is_file()), None)
         if p is None:
             print(f"❌ File not found: {raw}")

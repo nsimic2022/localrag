@@ -7,7 +7,7 @@ Updated: 14 December 2026 (cleanup rules: **v7**, embedding model: **multilingua
 
 ## 0. Control panel (the easy way)
 
-**Double-click `Start_Panel.bat`** in the MCP folder. The panel opens in the browser at `http://127.0.0.1:8765` (only this computer can reach it).
+**Double-click the shortcut `MCP LocalRAG`** in the MCP folder (or on the Desktop). The panel opens in its own window at `http://127.0.0.1:8765` (only this computer can reach it).
 Keep the black window open while you work: closing it stops the panel and the running job.
 
 - **System** (top): books waiting, cleaned Markdown, Qwen server (VPN), Docker, free disk space, auto-add to RAG. Dots: 🟢 OK · 🟡 needs attention · 🔴 missing/error · ⚪ not applicable.
@@ -16,7 +16,7 @@ Keep the black window open while you work: closing it stops the panel and the ru
 - **Steps 1–7**: every button shows *What / When / Why / Takes*. Risky actions ask for confirmation. Steps that need Qwen are marked **VPN**.
 - **Live output** (right) with **■ Stop**. Finished work is kept and the next run continues.
 - While a job runs, **stage tiles** (e.g. *Read & OCR → Filter & clean → Fix code → RAG: chunk + embed*) and a progress bar ("Book 12 of 58") sit above the output.
-- **Job history**: every job with its full output (`_reports\panel\`).
+- **Job history**: every job with its full output (`Logs\`).
 - **⚙ Settings**: Qwen address and model, Docker code tests on/off, auto-add to RAG, RAG database folder, embedding model (valid for jobs started from the panel).
 - One job at a time, so two jobs never write to the RAG database at once.
 
@@ -25,6 +25,19 @@ Every command in this guide also works from PowerShell; the panel runs the same 
 ---
 
 ## 1. What is what
+
+**Folder layout:**
+```
+MCP\
+  MCP LocalRAG (shortcut)   ← start here: opens the panel in its own window
+  README.md, GUIDE.md
+  app\                      ← all scripts, rules, Docker files, icon, panel settings
+  Input_Books\  Input_Done\  Documents\  RAG_DB\  Models\     ← your data
+  Logs\                     ← panel job history + output of every job
+  Reports\                  ← duplicates, rejected code, benchmarks
+```
+The black console window of the panel starts minimised; closing it stops the panel and the running job.
+In PowerShell, run the scripts from the app folder: `cd C:\Users\nsimic\Downloads\MCP\app`.
 
 ```
 Input_Books\<domain>\book.pdf|epub|txt
@@ -60,7 +73,8 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 | `Documents\_Knowledge\` | The encyclopedia: one page per topic + index (chapter 10). |
 | `RAG_DB\` | The vector database. **Do not edit by hand.** |
 | `Models\` | Embedding model cache. |
-| `_reports\` | Reports: rejected code, duplicates, embedding benchmark, panel history. |
+| `Reports\` | Reports: rejected code, duplicates, embedding benchmark. |
+| `Logs\` | Panel job history and the full output of every job. |
 | `_duplicates\` | Books removed as duplicates (moved, not deleted). |
 | `MCP_Panel.py`, `Start_Panel.bat` | Control panel (chapter 0). |
 | `books_mcp_server.py` | Conversion, cleanup, RAG, duplicates, fitness (MCP server for Jan + PowerShell). |
@@ -70,7 +84,7 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 | `embedding_benchmark.py` | Compares embedding models on your books (chapter 14.2). |
 | `rerank_qwen.py` | Optional Qwen reranker for Local-Rag (chapter 14.1). |
 | `learn.py` | Export of a domain to one file (JSON / SQLite / one .md) and Anki flash cards (chapter 17). |
-| `migrate_to_english.py` | One-time rename of the old Serbian folders, files and markers (chapter 16). |
+| (removed) `migrate_to_english.py` | The one-time rename from Serbian (chapter 16) is done; the script was removed. |
 | `install.ps1` | Prepares a new computer and prints the Jan settings (chapter 13). |
 | `docker_code\` | Dockerfile for running code examples in a container (optional, 10.6). |
 | `GUIDE.md`, `README.md` | This guide and a short overview. In VS Code: Ctrl+Shift+V. |
@@ -86,7 +100,7 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 Easiest: `powershell -ExecutionPolicy Bypass -File .\install.ps1` (chapter 13). By hand:
 
 ```powershell
-cd C:\Users\nsimic\Downloads\MCP
+cd C:\Users\nsimic\Downloads\MCP\app
 py -m pip install -r requirements.txt                                   # includes black (PEP8)
 setx JAN_API_URL "http://10.254.249.5:8000/v1/chat/completions"
 setx JAN_MODEL "qwen3.6-35b-a3b"
@@ -126,7 +140,7 @@ Qwen proposes the new topics by comparing the chapters of books added after the 
 
 ### 3.2 How far is it? (progress)
 ```powershell
-cd C:\Users\nsimic\Downloads\MCP
+cd C:\Users\nsimic\Downloads\MCP\app
 $all = Get-ChildItem .\Documents -Recurse -Filter *.md | Where-Object FullName -notmatch '_Knowledge'
 $ok  = $all | Where-Object { (Get-Content $_.FullName -TotalCount 5) -match 'cleaned: v7' }
 "Cleaned: $($ok.Count) / $($all.Count)"
@@ -146,7 +160,7 @@ py books_mcp_server.py --rag-ingest-missing              # adds what is missing,
 
 ## 4. books_mcp_server.py from PowerShell
 
-**Always `cd` into the folder first** (otherwise: `can't open file ...`).
+**Always `cd` into the app folder first** – `cd C:\Users\nsimic\Downloads\MCP\app` (otherwise: `can't open file ...`).
 
 ### 4.1 Conversion
 | Command | What it does |
@@ -202,7 +216,7 @@ After every script or setting change: **toggle the server off and on**.
 |---|---|
 | Transport | `STDIO` |
 | Command | `C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe` |
-| Arguments | `C:\Users\nsimic\Downloads\MCP\books_mcp_server.py` |
+| Arguments | `C:\Users\nsimic\Downloads\MCP\app\books_mcp_server.py` |
 | Env | `JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions`, `JAN_MODEL=qwen3.6-35b-a3b` |
 
 Remove the old `INPUT_DIR` / `OUTPUT_DIR` env values (they pointed to the Serbian folders); without them the script uses `Input_Books` / `Documents`.
@@ -222,7 +236,7 @@ Remove the old `INPUT_DIR` / `OUTPUT_DIR` env values (they pointed to the Serbia
 For big batches, PowerShell or the panel is better (progress, easy stop).
 
 ### 5.2 Knowledge (`knowledge_mcp_server.py`)
-Same Command and Env as above, Arguments `C:\Users\nsimic\Downloads\MCP\knowledge_mcp_server.py`.
+Same Command and Env as above, Arguments `C:\Users\nsimic\Downloads\MCP\app\knowledge_mcp_server.py`.
 Tools: `check_knowledge_environment`, `make_topic_map`, `show_topic_map`, `write_topic`, `write_all_topics`, `knowledge_status`, `stop_knowledge_job`, `read_topic`, `probe_search`.
 
 ### 5.3 Local-Rag (`npx -y mcp-local-rag`)
@@ -278,7 +292,7 @@ $NPX = (Get-ChildItem C:\Users\nsimic\nodejs\node-v*\npx.cmd | Select-Object -Fi
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `can't open file ...` | Not in the MCP folder | `cd C:\Users\nsimic\Downloads\MCP` |
+| `can't open file ...` | Not in the app folder | `cd C:\Users\nsimic\Downloads\MCP\app` |
 | `(no model – will be done later)` | VPN off or `JAN_API_URL` not set | Chapter 2; the file gets `no-llm` and is fixed by the next `--clean-existing` |
 | Server shown as `127.0.0.1:1337` | `JAN_API_URL` not set in that window | Chapter 2 |
 | Stuck on one book with no output for minutes | Bug in the cleanup rules | **Ctrl+C** (nothing breaks), tell Claude the book name |
@@ -398,7 +412,7 @@ Same books under another name and older editions clutter search and falsely boos
 - Nothing is deleted. To restore: move the file back to `Documents` and run `--rag-ingest-missing`.
 
 ### 11.5 Rejected code
-Every unfixed block goes to `_reports\rejected_code.jsonl`; `--rejected-report` writes `_reports\rejected_code_report.md`. Loop: run a small batch, tell Claude, Claude improves `clean_md.py` (new rules version), files cleaned with an older version are redone from the originals.
+Every unfixed block goes to `Reports\rejected_code.jsonl`; `--rejected-report` writes `Reports\rejected_code_report.md`. Loop: run a small batch, tell Claude, Claude improves `clean_md.py` (new rules version), files cleaned with an older version are redone from the originals.
 
 ### 11.6 Rules versions
 Every cleaned file has a hidden marker at the top, e.g. `<!-- cleaned: v7 -->` (or `v7 no-llm`). Old files with `<!-- sredjeno: v7 -->` count as the same.
@@ -443,7 +457,7 @@ It renames old Serbian names if it finds them, checks folders, installs Python p
 
 ⚠️ **The RAG database stores the full path of every book.** Same path → works immediately. Different path → search works, but `--rag-missing` sees every book as new; rebuild the database (`build_rag_db.py`) or ask Claude for a path-fix command.
 
-Not needed on the new computer: `_duplicates\`, `_reports\`, `Input_Done\`, `Documents\_conversion.log`. `Models\` downloads itself.
+Not needed on the new computer: `Logs\`, `Reports\`, `Input_Done\`, `Documents\_conversion.log`. `Models\` downloads itself.
 
 ---
 
@@ -452,7 +466,7 @@ Not needed on the new computer: `_duplicates\`, `_reports\`, `Input_Done\`, `Doc
 ### 14.1 Qwen reranker (optional)
 The embedding model finds 20–30 candidates, Qwen orders them by real relevance. Jan → Local-Rag → Env:
 ```
-RAG_RERANK_CMD=C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe C:\Users\nsimic\Downloads\MCP\rerank_qwen.py --query {query} --top {top}
+RAG_RERANK_CMD=C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe C:\Users\nsimic\Downloads\MCP\app\rerank_qwen.py --query {query} --top {top}
 RAG_RERANK_TIMEOUT_MS=30000
 JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions
 JAN_MODEL=qwen3.6-35b-a3b
@@ -460,7 +474,7 @@ JAN_MODEL=qwen3.6-35b-a3b
 Each search takes a few seconds longer; without VPN the original order is kept. In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
 
 ### 14.2 Embedding benchmark
-Panel step 8 → **Compare embedding models (optional)** (or `py embedding_benchmark.py`). Builds small test databases in `_reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `_reports\embedding_benchmark.md`.
+Panel step 8 → **Compare embedding models (optional)** (or `py embedding_benchmark.py`). Builds small test databases in `Reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `Reports\embedding_benchmark.md`.
 
 ---
 

@@ -5,7 +5,7 @@ MCP Panel – control dashboard for the book converter, cleanup, RAG and the Kno
 Start: double-click Pokreni_Panel.bat   (or:  py MCP_Panel.py)
 Opens in the browser at http://127.0.0.1:8765 – reachable only from this computer.
 No extra packages needed. Runs the same commands as PowerShell, one at a time,
-and keeps the full output of every job in _reports\\panel\\.
+and keeps the full output of every job in Logs\\.
 """
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-MCP = Path(__file__).resolve().parent
+APP = Path(__file__).resolve().parent                                 # the scripts (MCP\app\)
+MCP = APP.parent if APP.name.lower() == "app" else APP                # the data root (MCP\)
 
 
 def _dir(base: Path, new: str, old: str) -> Path:
@@ -36,21 +37,21 @@ def _dir(base: Path, new: str, old: str) -> Path:
 DOCS = _dir(MCP, "Documents", "Dokumenti")
 INPUT = _dir(MCP, "Input_Books", "Ulaz_Knjige")
 KNOWLEDGE = _dir(DOCS, "_Knowledge", "_Znanje")
-REPORTS = _dir(MCP, "_reports", "_izvestaji")
+REPORTS = _dir(MCP, "Reports", "_reports")
 DUP_PLAN = REPORTS / "duplicates_plan.json"
 DUP_CHECK = REPORTS / "duplicates_check.json"
-PANEL_DIR = REPORTS / "panel"
-LOG_DIR = PANEL_DIR / "logs"
+PANEL_DIR = MCP / "Logs" if (MCP / "Logs").exists() or not (REPORTS / "panel").exists() else REPORTS / "panel"
+LOG_DIR = PANEL_DIR / "jobs" if PANEL_DIR.name == "Logs" else PANEL_DIR / "logs"
 HIST = PANEL_DIR / "history.jsonl"
-SETTINGS = MCP / "panel_settings.json"
+SETTINGS = APP / "panel_settings.json" if (APP / "panel_settings.json").exists() or APP != MCP else MCP / "panel_settings.json"
 PORT = int(os.environ.get("MCP_PANEL_PORT", "8765"))
 PY = sys.executable
-BOOKS = str(MCP / "books_mcp_server.py")
-KNOW = str(MCP / "knowledge_mcp_server.py")
-BENCH = str(MCP / "embedding_benchmark.py")
-BUILD_DB = str(MCP / "build_rag_db.py")
-LEARN = str(MCP / "learn.py")
-DISTILL = str(MCP / "destileria.py")
+BOOKS = str(APP / "books_mcp_server.py")
+KNOW = str(APP / "knowledge_mcp_server.py")
+BENCH = str(APP / "embedding_benchmark.py")
+BUILD_DB = str(APP / "build_rag_db.py")
+LEARN = str(APP / "learn.py")
+DISTILL = str(APP / "destileria.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
 
 # ---------------------------------------------------------------------------
@@ -159,7 +160,7 @@ ACTIONS = {
                      when="After a larger batch of new books.",
                      why="Copies clutter search results and falsely boost “confirmed in N books”.",
                      cmd=lambda p: [PY, BOOKS, "--duplicates"],
-                     file="_reports/duplicates_report.txt"),
+                     file=f"{REPORTS.name}/duplicates_report.txt"),
     "dup_review": dict(section="2", name="Review duplicates side by side", duration="your time", ui="dup",
                        what="Every proposed pair next to each other (size, year, edition, beginning and middle of the text). "
                            "Approve, reject or swap which copy stays. Pairs “to check manually” can be added here too.",
@@ -312,14 +313,14 @@ ACTIONS = {
                      confirm="OPTIONAL comparison only – the RAG database is already set to multilingual-e5-large. "
                              "This runs for hours and the first model it tests is the OLD small one (MiniLM), just as a baseline. Continue?",
                      what="Optional: compares the OLD small model (MiniLM, baseline), multilingual-e5-large (the one RAG_DB uses) "
-                         "and bge-m3 on 25 sample books in test databases (_reports\\embedding_test), asks 120 Qwen-written questions in English and Serbian, with and without "
+                         "and bge-m3 on 25 sample books in test databases (Reports\\embedding_test), asks 120 Qwen-written questions in English and Serbian, with and without "
                          "Qwen re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
                      when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
-                     cmd=lambda p: [PY, BENCH, "--dml"], file="_reports/embedding_benchmark.md"),
+                     cmd=lambda p: [PY, BENCH, "--dml"], file=f"{REPORTS.name}/embedding_benchmark.md"),
     "docker_build": dict(section="8", name="Build / rebuild Docker image", duration="3–15 min",
                          what="docker build -t knowledge-code docker_code (packages for code testing).",
                          when="First time, or when the Dockerfile changes.", why="Without the image, code tests cannot run in a container.",
-                         cmd=lambda p: ["docker", "build", "-t", "knowledge-code", str(MCP / "docker_code")]),
+                         cmd=lambda p: ["docker", "build", "-t", "knowledge-code", str(APP / "docker_code")]),
 }
 
 # ---------------------------------------------------------------------------
@@ -1037,17 +1038,37 @@ function dupAdd(drop,keep,sim){DUP.plan.push({drop:drop,keep:keep,similarity:sim
 </script></body></html>"""
 
 
+def open_window(url: str) -> None:
+    """The panel in its own app window (Edge/Chrome --app: no tabs, no address bar); else the normal browser."""
+    if os.environ.get("MCP_NO_BROWSER"):
+        return
+    cands = [os.path.expandvars(p) for p in (
+        r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+        r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+        r"%LocalAppData%\Google\Chrome\Application\chrome.exe")]
+    for exe in cands:
+        if os.path.isfile(exe):
+            try:
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1500,950",
+                                  f"--user-data-dir={PANEL_DIR / 'window_profile'}"])   # own profile = own window + icon
+                return
+            except Exception:
+                break
+    webbrowser.open(url)
+
+
 def main():
     PANEL_DIR.mkdir(parents=True, exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    url = f"http://127.0.0.1:{PORT}"
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     except OSError:
-        print(f"Panel is already running (port {PORT}) – opening the browser.")
-        webbrowser.open(f"http://127.0.0.1:{PORT}")
+        print(f"The panel is already running (port {PORT}) – opening its window.")
+        open_window(url)
         return
-    url = f"http://127.0.0.1:{PORT}"
-    print(f"MCP Panel is running: {url}\nKeep this window open. Closing it stops the panel (and the running job).")
-    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    print(f"MCP LocalRAG panel is running: {url}\nThis window can stay minimised. Closing it stops the panel (and the running job).")
+    threading.Timer(1.0, lambda: open_window(url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

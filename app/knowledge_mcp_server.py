@@ -56,6 +56,9 @@ logging.basicConfig(level=logging.INFO, stream=sys.stderr,
 logger = logging.getLogger("knowledge")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+# scripts live in MCP\app\, the data (Documents, RAG_DB, …) in MCP\ – also works if the scripts are directly in MCP\
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent if APP_DIR.name.lower() == "app" else APP_DIR
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -71,10 +74,10 @@ def _env(new: str, old: str, default: str) -> str:
     return os.environ.get(new, os.environ.get(old, default))
 
 
-DOCUMENTS = Path(os.environ.get("OUTPUT_DIR", os.environ.get("BASE_DIR", str(_dir(SCRIPT_DIR, "Documents", "Dokumenti")))))
+DOCUMENTS = Path(os.environ.get("OUTPUT_DIR", os.environ.get("BASE_DIR", str(_dir(ROOT_DIR, "Documents", "Dokumenti")))))
 KNOWLEDGE_DIR = Path(_env("KNOWLEDGE_DIR", "ZNANJE_DIR", str(_dir(DOCUMENTS, "_Knowledge", "_Znanje"))))
-RAG_DB_PATH = Path(os.environ.get("RAG_DB_PATH", os.environ.get("DB_PATH", str(_dir(SCRIPT_DIR, "RAG_DB", "RAG_Baza")))))
-RAG_CACHE_DIR = Path(os.environ.get("RAG_CACHE_DIR", os.environ.get("CACHE_DIR", str(_dir(SCRIPT_DIR, "Models", "Modeli")))))
+RAG_DB_PATH = Path(os.environ.get("RAG_DB_PATH", os.environ.get("DB_PATH", str(_dir(ROOT_DIR, "RAG_DB", "RAG_Baza")))))
+RAG_CACHE_DIR = Path(os.environ.get("RAG_CACHE_DIR", os.environ.get("CACHE_DIR", str(_dir(ROOT_DIR, "Models", "Modeli")))))
 RAG_NPX = os.environ.get("RAG_NPX", "")
 RAG_CMD = os.environ.get("RAG_CMD", "")          # (for tests) JSON list command instead of npx mcp-local-rag
 
@@ -138,7 +141,7 @@ def _find_npx() -> Optional[str]:
         return found
     home = Path.home()
     cands = [Path(r"C:\Program Files\nodejs\npx.cmd"), home / "nodejs" / "npx.cmd", home / "AppData/Roaming/npm/npx.cmd"]
-    for root in (home / "nodejs", SCRIPT_DIR / "nodejs"):
+    for root in (home / "nodejs", SCRIPT_DIR / "nodejs", ROOT_DIR / "nodejs"):
         with contextlib.suppress(Exception):
             cands += sorted(root.glob("node-v*/npx.cmd"), reverse=True)
     return next((str(c) for c in cands if c.exists()), None)
