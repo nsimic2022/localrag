@@ -1,8 +1,13 @@
 ﻿# install.ps1 – prepares this computer for the MCP folder (books, RAG database, Knowledge)
-# Run it from the MCP folder:
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1
+# Run it once (from anywhere):
+#   powershell -ExecutionPolicy Bypass -File .\app\install.ps1 [-LlmUrl http://host:port/v1/chat/completions] [-LlmModel name]
 # Deletes nothing. Safe to run several times.
 
+param(
+    # Any OpenAI-compatible chat endpoint: Jan (default), llama.cpp server, vLLM, Ollama (/v1), LM Studio …
+    [string]$LlmUrl = "http://127.0.0.1:1337/v1/chat/completions",
+    [string]$LlmModel = ""          # empty = the scripts pick the server's model themselves
+)
 $ErrorActionPreference = "Continue"
 $APP = $PSScriptRoot                                   # scripts: MCP\app\
 $MCP = if ((Split-Path $APP -Leaf) -eq "app") { Split-Path $APP -Parent } else { $APP }   # data: MCP\
@@ -46,17 +51,17 @@ if (-not $npx) {
 }
 if ($npx) { OK "npx: $npx" } else { WARN "Node.js not found. Download the 'Standalone Binary (.zip)' from https://nodejs.org/en/download and unzip it to $env:USERPROFILE\nodejs\" }
 
-TITLE "Qwen server (datacenter, over VPN)"
+TITLE "LLM server (OpenAI-compatible)"
 if (-not $env:JAN_API_URL) {
-    setx JAN_API_URL "http://10.254.249.5:8000/v1/chat/completions" | Out-Null
-    $env:JAN_API_URL = "http://10.254.249.5:8000/v1/chat/completions"
+    setx JAN_API_URL "$LlmUrl" | Out-Null
+    $env:JAN_API_URL = $LlmUrl
     WARN "JAN_API_URL set permanently – open a NEW PowerShell window after this script"
 } else { OK "JAN_API_URL = $env:JAN_API_URL" }
-if (-not $env:JAN_MODEL) {
-    setx JAN_MODEL "qwen3.6-35b-a3b" | Out-Null
-    $env:JAN_MODEL = "qwen3.6-35b-a3b"
+if (-not $env:JAN_MODEL -and $LlmModel) {
+    setx JAN_MODEL "$LlmModel" | Out-Null
+    $env:JAN_MODEL = $LlmModel
     WARN "JAN_MODEL set permanently"
-} else { OK "JAN_MODEL = $env:JAN_MODEL" }
+} else { OK "JAN_MODEL = $(if ($env:JAN_MODEL) { $env:JAN_MODEL } else { "(automatic)" })" }
 if ($env:ZNANJE_KOD_DOCKER -and -not $env:KNOWLEDGE_CODE_DOCKER) {
     setx KNOWLEDGE_CODE_DOCKER $env:ZNANJE_KOD_DOCKER | Out-Null
     WARN "KNOWLEDGE_CODE_DOCKER set from the old ZNANJE_KOD_DOCKER"
@@ -85,11 +90,12 @@ if ($py) {
 TITLE "Shortcuts"
 try {
     $ws = New-Object -ComObject WScript.Shell
-    foreach ($lnk in @("$MCP\MCP LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\MCP LocalRAG.lnk")) {
+    foreach ($old in @("$MCP\MCP LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\MCP LocalRAG.lnk")) { if (Test-Path $old) { Remove-Item $old } }   # old name
+    foreach ($lnk in @("$MCP\LocalRAG.lnk", "$([Environment]::GetFolderPath('Desktop'))\LocalRAG.lnk")) {
         $sc = $ws.CreateShortcut($lnk)
         $sc.TargetPath = "$APP\Start_Panel.bat"; $sc.WorkingDirectory = $APP
         $sc.IconLocation = "$APP\mcp.ico,0"; $sc.WindowStyle = 7
-        $sc.Description = "MCP LocalRAG"; $sc.Save()
+        $sc.Description = "LocalRAG control panel"; $sc.Save()
         OK "Shortcut: $lnk"
     }
 } catch { WARN "Could not create shortcuts: $_" }

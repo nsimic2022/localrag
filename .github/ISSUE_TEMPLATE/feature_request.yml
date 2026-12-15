@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an idea or a new domain profile
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. Examples of input books and the output you expect help a lot.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

@@ -58,8 +58,8 @@ BOOK_EXT = {".pdf", ".epub", ".txt"}
 #  Settings (passed to every job started from the panel)
 # ---------------------------------------------------------------------------
 DEFAULTS = {
-    "JAN_API_URL": os.environ.get("JAN_API_URL", "http://10.254.249.5:8000/v1/chat/completions"),
-    "JAN_MODEL": os.environ.get("JAN_MODEL", "qwen3.6-35b-a3b"),
+    "JAN_API_URL": os.environ.get("JAN_API_URL", "http://127.0.0.1:1337/v1/chat/completions"),
+    "JAN_MODEL": os.environ.get("JAN_MODEL", ""),
     "KNOWLEDGE_CODE_DOCKER": os.environ.get("KNOWLEDGE_CODE_DOCKER", os.environ.get("ZNANJE_KOD_DOCKER", "0")),
     "RAG_AUTO_INGEST": os.environ.get("RAG_AUTO_INGEST", "1"),
     "RAG_DB_PATH": os.environ.get("RAG_DB_PATH", ""),
@@ -201,10 +201,10 @@ ACTIONS = {
     "db_speed_test": dict(section="4", name="New database: speed test of the better model (2 books)", duration="10–30 min (first time also downloads the model)",
                      what="Loads multilingual-e5-large (100 languages incl. Serbian), puts 2 books into a throw-away test database, "
                          "measures speed and estimates how long the whole new database will take and how big it will be.",
-                     when="Before building the new database.", why="Checks that the model works on this laptop and gives real numbers.",
+                     when="Before building the new database.", why="Checks that the model works on this computer and gives real numbers.",
                      stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test"]),
     "db_speed_test_gpu": dict(section="4", name="Speed test on the Intel GPU (DirectML)", duration="5–20 min",
-                     what="The same 2-book test, but the model runs on the Intel Arc GPU (fp16 – GPUs are slow with int8) instead of the CPU. "
+                     what="The same 2-book test, but the model runs on the GPU (Intel/AMD/NVIDIA via DirectML) (fp16 – GPUs are slow with int8) instead of the CPU. "
                          "The first run downloads the fp16 model (~1.1 GB). Compare the "
                          "chunks/s with the CPU test: if the GPU is clearly faster, set ⚙ Settings → Embedding runs on → Intel GPU "
                          "before building the database.",
@@ -662,7 +662,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def _local_only(self) -> bool:
+        """Blocks other websites (CSRF) and DNS rebinding: Host must be this computer, Origin (if sent) too."""
+        host = (self.headers.get("Host") or "").lower()
+        if host not in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}:
+            self._send(403, {"error": "forbidden host"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() not in {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}:
+            self._send(403, {"error": "forbidden origin"})
+            return False
+        return True
+
     def do_GET(self):
+        if not self._local_only():
+            return
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
@@ -697,6 +711,10 @@ class H(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._local_only():
+            return
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return self._send(415, {"error": "JSON only"})
         n = int(self.headers.get("Content-Length", 0) or 0)
         try:
             data = json.loads(self.rfile.read(n) or b"{}")
@@ -725,7 +743,7 @@ class H(BaseHTTPRequestHandler):
 
 
 PAGE = r"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>MCP Panel</title>
+<html lang="en"><head><meta charset="utf-8"><title>LocalRAG</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{--bg:#f5f6f8;--card:#fff;--ink:#1d2330;--mut:#667085;--line:#e4e7ec;--acc:#2f6fed;--ok:#16a34a;--warn:#f59e0b;--err:#dc2626;--off:#cbd5e1}
@@ -801,7 +819,7 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
 .dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);background:#fafbfc}
 @media(max-width:1050px){.wrap{grid-template-columns:1fr}.wrap>.col:last-child{position:static}.sys{grid-template-columns:repeat(2,1fr)}.cmp{grid-template-columns:1fr}}
 </style></head><body>
-<header><h1>📚 MCP Panel</h1><span id="hdr" style="font-size:12.5px;color:#cbd5e1"></span><span class="sp"></span>
+<header><h1>📚 LocalRAG</h1><span id="hdr" style="font-size:12.5px;color:#cbd5e1"></span><span class="sp"></span>
 <span id="upd" style="font-size:12px;color:#94a3b8"></span>
 <button onclick="refresh(1)">↻ Refresh</button><button onclick="openSet()">⚙ Settings</button></header>
 <div class="wrap">
@@ -895,7 +913,7 @@ async function build(){
    if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_topic" style="max-width:320px"></select>`;
    if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
    const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`:`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
-   h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">VPN</span>':''}</div>
+   h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">LLM</span>':''}</div>
     <div class="bt">${btn}${a.has_file?`<button class="lnk" onclick="showFile('${id}')">Show report</button>`:''}</div>
     <div class="ds"><b>What:</b> ${esc(a.what)}<br><b>When:</b> ${esc(a.when)} <b>Why:</b> ${esc(a.why)} <b>Takes:</b> ${esc(a.duration)}</div>
     ${pr?`<div class="pr">${pr}</div>`:''}</div>`;}
@@ -907,7 +925,7 @@ async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await ap
  $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
 function params(id){const p={};for(const k of ['domain','topic','count']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
 async function run(id){const a=META.actions[id];
- if(a.vpn && ST && !ST.qwen && !confirm('The Qwen server does not respond (VPN off?). The job will run without Qwen or fail. Run anyway?'))return;
+ if(a.vpn && ST && !ST.qwen && !confirm('The LLM server does not respond (server off / VPN?). The job will run without Qwen or fail. Run anyway?'))return;
  if(a.confirm && !confirm(a.confirm))return;
  try{await api('/api/run',{action:id,params:params(id)});poll(true);}catch(e){alert(e.message)}}
 async function stopJob(){if(confirm('Stop the job? Finished work is kept; the next run continues where it stopped.'))await api('/api/stop',{});}
@@ -939,7 +957,7 @@ async function refresh(force){
  $('sys').innerHTML=
   tile(s.waiting?'y':'g', s.waiting,'books waiting to convert')+
   tile(s.md_cleaned==s.md_total?'g':'y', `${s.md_cleaned}/${s.md_total}`,'Markdown files cleaned')+
-  tile(s.qwen?'g':'r', s.qwen?'online':'offline','Qwen server (VPN)')+
+  tile(s.qwen?'g':'r', s.qwen?'online':'offline','LLM server')+
   tile(s.docker=='ok'?'g':s.docker=='off'?'o':'r', s.docker,'Docker code tests')+
   tile(s.disk_gb<25?'r':s.disk_gb<60?'y':'g', s.disk_gb+' GB','free disk space')+
   tile(s.settings.RAG_AUTO_INGEST=='0'?'y':'g', s.settings.RAG_AUTO_INGEST=='0'?'off':'on','auto-add to RAG');

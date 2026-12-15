@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] – 2026-12-15
+
+First public version.
+
+### Added
+- **Conversion** of PDF (text and scanned, Tesseract OCR), EPUB, HTML, `.py`, `.sh` and `.ipynb` into cleaned Markdown. Code is detected by font and fenced, figures are linked, and fitness images are stored in SQLite.
+- **Cleanup rules v7:** headers, footers, index and contents removed; paragraphs joined; listing numbers stripped. Broken code is repaired by an LLM, and a repair is accepted only if the tokens stay the same. The originals are kept in `_original_md.zip`.
+- **Duplicate detection** by content, with a side-by-side review in the panel. Duplicates are moved, never deleted.
+- **RAG database** via mcp-local-rag with `multilingual-e5-large` (q8, CPU), a resumable builder, an embedding benchmark and an optional LLM reranker.
+- **Knowledge:** an encyclopedia with one page per topic, merged from all books of a domain. Newer editions win, outdated approaches are marked, and code examples are tested.
+- **Learn:** export to JSON, SQLite or Markdown, and Anki decks with highlighted code cards.
+- **Destileria:** a pass over every chunk of a domain. Items are kept once, with confirmations and sources counted. It has extractor, merger, reviewer, tester and auditor roles. Examples run in a Docker sandbox, `--help` documentation is checked, and coverage is audited.
+- **Control panel:** a local web UI in its own window, with next-step hints, one job at a time, and a job history in `Logs/`.
+- **MCP servers** for Jan, Claude Desktop and other MCP clients.
+- A Windows installer (`app/install.ps1`) with a desktop shortcut.
+- A Serbian user guide in `docs/USER_GUIDE_sr.md`.
+
+[Unreleased]: https://github.com/nsimic2022/localrag/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/nsimic2022/localrag/releases/tag/v0.1.0

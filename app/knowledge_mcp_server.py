@@ -277,7 +277,7 @@ def _http_json(method: str, url: str, payload: Optional[dict] = None, timeout: f
             body = j.get("message") or (j.get("error") or {}).get("message") or body
         raise LLMError(f"HTTP {e.code}: {str(body)[:400]}") from None
     except Exception as e:
-        raise LLMError(f"{type(e).__name__}: {e} (VPN on?)") from None
+        raise LLMError(f"{type(e).__name__}: {e} (LLM server reachable?)") from None
 
 
 _MODEL_CACHE: Optional[str] = None
@@ -1364,7 +1364,7 @@ def run_all(domain: str, force: bool = False, limit: int = 0, job: Optional[Job]
                 if echo:
                     echo(f"      ❌ {e}")
                 if fails_in_row >= 3:
-                    _log(f"[{domain}] 3 model errors in a row – stopping (VPN / server?)")
+                    _log(f"[{domain}] 3 model errors in a row – stopping (LLM server?)")
                     break
             except RagError as e:
                 bad += 1
@@ -1431,7 +1431,7 @@ def create_mcp_server():
 
     @mcp.tool()
     def check_knowledge_environment() -> str:
-        """Check: RAG database and search, Qwen server (VPN), folders."""
+        """Check: RAG database and search, LLM server, folders."""
         return check_env()
 
     @mcp.tool()

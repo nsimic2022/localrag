@@ -417,7 +417,7 @@ def step_extract(st: State) -> None:
                     fails += 1
                     st.mark({"id": c["id"], "book": c["book"], "n": c["n"], "status": "error", "error": str(e)[:200]})
                     if fails >= 8:
-                        say(f"\n🛑 8 Qwen errors in a row ({e}) – VPN on? Stopping; the next run continues.")
+                        say(f"\n🛑 8 LLM errors in a row ({e}) – is the LLM server reachable? Stopping; the next run continues.")
                         stop = True
                 done = n_ok + n_err
                 rate = done / max(time.time() - t0, 1)
@@ -1071,7 +1071,7 @@ def run(domain: str, only: str = "") -> None:
     if not (DOCS / domain).exists():
         raise SystemExit(f"❌ No domain '{domain}' in {DOCS}")
     st = State(domain)
-    say(f"🍶 Destileria · {domain} · {datetime.now():%Y-%m-%d %H:%M} · Qwen {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
+    say(f"🍶 Destileria · {domain} · {datetime.now():%Y-%m-%d %H:%M} · LLM {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
     try:
         _run_steps(st, domain, only)
     finally:

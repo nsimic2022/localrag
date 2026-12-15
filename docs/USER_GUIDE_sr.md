@@ -1,10 +1,10 @@
-# MCP LocalRAG – uputstvo za korišćenje
+# LocalRAG – uputstvo za korišćenje
 
-_Stanje: 14. 12. 2026._
+Srpska verzija korisničkog uputstva. Primeri pretpostavljaju da je projekat u `C:\LocalRAG`.
 
 ## 1. Šta je sistem
 
-Sistem od stotina knjiga po oblasti (Python, Linux, AI…) pravi pretraživu bazu, jednu enciklopediju bez duplikata i Anki kartice za učenje. Sve radi na laptopu, a Qwen na serveru u datacentru (preko VPN-a) pomaže kod popravke koda, pisanja strana i kartica.
+Sistem od stotina knjiga po oblasti (Python, Linux, AI…) pravi pretraživu bazu, jednu enciklopediju bez duplikata i Anki kartice za učenje. Sve radi lokalno, a LLM (npr. Qwen preko Jan-a, llama.cpp, vLLM ili Ollama) pomaže kod popravke koda, pisanja strana i kartica.
 
 1. **Konverzija** – PDF, EPUB, TXT, HTML, `.py`, `.sh` i `.ipynb` postaju Markdown (`.md`), uz OCR za skenirane strane.
 2. **Sređivanje** – izbacuju se zaglavlja, indeks i sadržaj; kod ide u blokove i proverava se.
@@ -12,20 +12,20 @@ Sistem od stotina knjiga po oblasti (Python, Linux, AI…) pravi pretraživu baz
 4. **Enciklopedija** – za svaku temu Qwen spaja odlomke iz svih knjiga u jednu stranu; primeri koda se stvarno pokreću.
 5. **Učenje** – izvoz oblasti u jedan fajl i Anki kartice (kod kao slika).
 
-Sve se pokreće iz **kontrolnog panela** u browseru (dupli klik na `Start_Panel.bat`). Iste komande rade i iz PowerShell-a. Detaljno tehničko uputstvo na engleskom je u fajlu `GUIDE.md` u folderu MCP.
+Sve se pokreće iz **kontrolnog panela** u njegovom prozoru (dupli klik na prečicu `LocalRAG` u folderu projekta ili na Desktop-u). Iste komande rade i iz PowerShell-a. Detaljno tehničko uputstvo na engleskom je u fajlu `GUIDE.md` u folderu projekta.
 
 ## 2. Zahtevi
 
-Potreban je Windows računar sa najmanje 16 GB RAM-a (preporučeno 32 GB) i VPN pristup Qwen serveru. Grafička karta nije potrebna; embedding radi na procesoru.
+Potreban je Windows računar sa najmanje 16 GB RAM-a (preporučeno 32 GB) i pristup nekom LLM serveru kompatibilnom sa OpenAI API-jem. Grafička karta nije potrebna; embedding radi na procesoru.
 
 ### Hardver
 
-| Deo | Minimum | Ovaj laptop |
+| Deo | Minimum | Testirano na |
 | --- | --- | --- |
 | Procesor | 8 jezgara | Intel Core Ultra 9 185H (16 jezgara / 22 niti) |
 | RAM | 16 GB | 31,4 GB |
-| Disk (C:) | 60 GB slobodno za RAG bazu, knjige i slike | ne koristi D: |
-| Grafička | nije potrebna | Intel Arc (nije NVIDIA) |
+| Disk | 60 GB slobodno za RAG bazu, knjige i slike | SSD |
+| Grafička | nije potrebna | Intel Arc (embedding ide na CPU) |
 
 Skripte same staju kad na disku ostane manje od 8 GB (`MIN_FREE_GB`).
 
@@ -39,7 +39,7 @@ Skripte same staju kad na disku ostane manje od 8 GB (`MIN_FREE_GB`).
 | Jan | chat sa Qwen-om i pretraga knjiga | jan.ai |
 | Docker Desktop (opciono) | bezbedno pokretanje primera koda | docker.com |
 | Anki (opciono) | učenje sa karticama | apps.ankiweb.net |
-| VPN | pristup Qwen serveru `http://10.254.249.5:8000` | firma |
+| LLM server | bilo koji OpenAI-kompatibilan (`/v1/chat/completions`) | Jan, llama.cpp, vLLM, Ollama |
 
 ### Python paketi (`requirements.txt`)
 
@@ -61,7 +61,7 @@ py -m pip install -r requirements.txt
 
 ### Qwen server
 
-Model `qwen3.6-35b-a3b` na `http://10.254.249.5:8000/v1/chat/completions`, samo preko VPN-a, bez API ključa. Bez VPN-a radi sve osim popravke koda, enciklopedije i kartica.
+Adresa se zadaje u `JAN_API_URL` (podrazumevano Jan: `http://127.0.0.1:1337/v1/chat/completions`), model u `JAN_MODEL` (prazno = automatski). Testirano sa `qwen3.6-35b-a3b`. Bez LLM-a radi sve osim popravke koda, enciklopedije i kartica.
 
 ## 3. Instalacija
 
@@ -94,13 +94,13 @@ Jedna skripta pripremi ceo računar i na kraju ispiše tačna podešavanja za Ja
    py knowledge_mcp_server.py --check
    ```
 
-   Sve stavke treba da budu ✅. Za Qwen mora biti uključen VPN.
+   Sve stavke treba da budu ✅. Za LLM proveru server mora biti pokrenut.
 
 Za knjige na srpskom dodaj Tesseract jezik `srp_latn.traineddata` u `C:\Program Files\Tesseract-OCR\tessdata\` (preuzima se sa github.com/tesseract-ocr/tessdata\_best, potreban admin).
 
 ## 4. Struktura foldera
 
-Sve je u jednom folderu: `C:\Users\nsimic\Downloads\MCP`. Nove knjige idu u `Input_Books`, a sređeni tekst, enciklopedija i izvoz su u `Documents`.
+Sve je u jednom folderu: `C:\LocalRAG`. Nove knjige idu u `Input_Books`, a sređeni tekst, enciklopedija i izvoz su u `Documents`.
 
 | Folder / fajl | Šta je |
 | --- | --- |
@@ -114,36 +114,35 @@ Sve je u jednom folderu: `C:\Users\nsimic\Downloads\MCP`. Nove knjige idu u `Inp
 | `Documents\_Knowledge\<oblast>\_export\` | Izvoz: JSON, SQLite, sve u jednom `.md`, Anki paket `.apkg` |
 | `RAG_DB\` | Vektorska baza. Ne menjaj ručno. |
 | `Models\` | Keš embedding modela (sam se preuzme) |
-| `_duplicates\` | Knjige izbačene kao duplikati (premeste se, ne brišu) |
-| `_reports\` | Izveštaji i istorija panela (`_reports\panel\`) |
-| `docker_code\` | Dockerfile za proveru koda |
+| `Logs\` | Istorija panela i ceo ispis svakog posla (`Logs\jobs\`) |
+| `Reports\` | Izveštaji: duplikati, odbijeni kod, poređenje modela |
+| `app\` | Sve skripte, pravila Destilerije, Docker fajlovi (`app\docker_code\`), ikona i podešavanja panela |
 
 | Skripta | Šta radi |
 | --- | --- |
-| `Start_Panel.bat`, `MCP_Panel.py` | Kontrolni panel u browseru |
+| prečica `LocalRAG`, `app\Start_Panel.bat`, `app\MCP_Panel.py` | Kontrolni panel u svom prozoru |
 | `books_mcp_server.py` + `clean_md.py` | Konverzija, sređivanje, RAG, duplikati, slike |
 | `knowledge_mcp_server.py` | Enciklopedija po oblastima + provera koda |
 | `build_rag_db.py` | Pravljenje RAG baze od nule (može da se prekida i nastavlja) |
 | `learn.py` | Izvoz oblasti i Anki kartice |
 | `embedding_benchmark.py`, `rerank_qwen.py` | Merenje embedding modela, opcioni Qwen reranker |
 | `install.ps1` | Priprema novog računara |
-| `migrate_to_english.py` | Jednokratno preimenovanje starih srpskih naziva |
 | `GUIDE.md`, `README.md` | Tehničko uputstvo (engleski) i kratak pregled |
 
 ## 5. Kontrolni panel
 
-Dupli klik na `Start_Panel.bat` otvara panel na `http://127.0.0.1:8765`; vidi se samo sa ovog računara. Crni prozor ostavi otvoren dok radiš: njegovo zatvaranje gasi panel i posao koji radi.
+Dupli klik na prečicu `LocalRAG` otvara panel u posebnom prozoru (Edge/Chrome bez adresne trake) na `http://127.0.0.1:8765`; vidi se samo sa ovog računara. Crni prozor se otvara umanjen u traci: njegovo zatvaranje gasi panel i posao koji radi. Prečicu na Desktop-u pravi `app\install.ps1`.
 
 **Gornji deo panela:**
 
-- **System** – knjige koje čekaju, sređeni `.md`, Qwen (VPN), Docker, slobodan disk, auto-add u RAG. Krug 🟢 = u redu, 🟡 = treba pažnju, 🔴 = fali ili greška.
+- **System** – knjige koje čekaju, sređeni `.md`, LLM server, Docker, slobodan disk, auto-add u RAG. Krug 🟢 = u redu, 🟡 = treba pažnju, 🔴 = fali ili greška.
 - **Knowledge base by domain** – jedan red po oblasti: broj knjiga, enciklopedija, urađene teme, nove knjige, primeri koda.
 - **Next steps** – panel sam kaže šta je sledeće i zašto; „go →“ skoči do dugmeta.
 - Desno je **ispis posla uživo**, sa dugmetom **■ Stop**. Urađeno ostaje, a sledeće pokretanje nastavlja.
 - **Job history** – svaki posao sa celim ispisom.
 - **⚙ Settings** – Qwen adresa i model, Docker, auto-add u RAG, folder baze, embedding model.
 
-Radi samo jedan posao u isto vreme, da dva posla ne pišu u bazu odjednom. Dugmad označena **VPN** traže Qwen.
+Radi samo jedan posao u isto vreme, da dva posla ne pišu u bazu odjednom. Dugmad označena **LLM** traže LLM server.
 
 | Korak | Dugmad | Kada |
 | --- | --- | --- |
@@ -168,7 +167,7 @@ Prvo se jednom pravi nova RAG baza, a posle toga se za svaku seriju novih knjiga
 - [ ] Korak 4: **Speed test** (10–30 min, prvi put preuzima model)
 - [ ] ⚙ Settings: auto-add to RAG **off**
 - [ ] Korak 1: **Convert new books** (oko 100 knjiga čeka) pa **Move finished books**
-- [ ] Korak 2: duplikati po oblastima (Find → Review → Apply)
+- [ ] Korak 2: duplikati za sve knjige odjednom (Find → Review → Apply)
 - [ ] Vrati originalne PDF-ove koje imaš u `Input_Done\<oblast>\`, pa korak 3: **Add figures to older books**
 - [ ] Korak 4: **Build the RAG database** (danima; može da se zaustavi i nastavi)
 - [ ] ⚙ Settings: auto-add to RAG **on**; u Janu uključi Local-Rag
@@ -177,7 +176,7 @@ Prvo se jednom pravi nova RAG baza, a posle toga se za svaku seriju novih knjiga
 
 ### Svaki put: nove knjige
 
-1. Ubaci knjige u `Input_Books\<oblast>\`, uključi VPN.
+1. Ubaci knjige u `Input_Books\<oblast>\`, pokreni LLM server.
 2. Korak 1: **Convert new books** (konverzija, sređivanje i ubacivanje u RAG su automatski), pa **Move finished books**.
 3. Korak 2: **Find duplicates** i pregled, ako je serija veća.
 4. Korak 5: **Update encyclopedia** – Qwen nađe nove teme, doda ih u mapu i napiše nove i osvežene strane.
@@ -187,7 +186,7 @@ Dok traje dug posao: laptop ne sme u sleep (na punjaču Sleep = Never), ne pretr
 
 ## 7. Komande iz PowerShell-a
 
-Sve komande se pokreću iz foldera MCP (`cd C:\Users\nsimic\Downloads\MCP`). Ctrl+C zaustavlja posao; urađeno ostaje i sledeće pokretanje nastavlja.
+Sve komande se pokreću iz foldera app (`cd C:\LocalRAG\app`). Ctrl+C zaustavlja posao; urađeno ostaje i sledeće pokretanje nastavlja.
 
 ### Knjige (`books_mcp_server.py`)
 
@@ -198,10 +197,10 @@ Sve komande se pokreću iz foldera MCP (`cd C:\Users\nsimic\Downloads\MCP`). Ctr
 | `--convert-all [--force]` | Konvertuje sve što fali (ili sve ponovo) |
 | `--convert-single "deo imena"` | Jedna knjiga |
 | `--move-done` | Gotove originale premesti u `Input_Done` |
-| `--clean-existing [--domain Python] [--limit N] [--no-llm]` | Sredi `.md` koji nisu sređeni najnovijim pravilima |
+| `--clean-existing [--domain Python] [--limit N] [--no-llm]` | Sredi `.md` koji nisu sređeni najnovijim pravilima (proverava sve knjige) |
 | `--clean-file "Documents\Python\x.md" [--force]` | Jedan fajl |
 | `--add-figures [--domain Python]` | Slike iz originalnih PDF-ova u starije `.md` |
-| `--duplicates --domain Python` | Izveštaj i plan duplikata (ništa ne pomera) |
+| `--duplicates --domain Python` | Izveštaj i plan duplikata za sve knjige odjednom, i između oblasti (ništa ne pomera) |
 | `--duplicates-apply` | Primeni odobrene duplikate |
 | `--rag-missing` / `--rag-ingest-missing` | Šta fali u RAG bazi / ubaci to |
 | `--rejected-report` | Kod koji Qwen nije popravio |
@@ -244,18 +243,18 @@ U Janu (Settings → MCP Servers) postoje tri servera. Posle svake izmene skript
 
 | Server | Command | Arguments | Environment Variables |
 | --- | --- | --- | --- |
-| Books | `C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe` | `C:\Users\nsimic\Downloads\MCP\books_mcp_server.py` | `JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions`, `JAN_MODEL=qwen3.6-35b-a3b` (obriši stare `INPUT_DIR` i `OUTPUT_DIR`) |
-| Knowledge | isto kao Books | `C:\Users\nsimic\Downloads\MCP\knowledge_mcp_server.py` | isto kao Books |
-| Local-Rag | `npx` | `-y`, `mcp-local-rag` | `BASE_DIR=…\MCP\Documents`, `DB_PATH=…\MCP\RAG_DB`, `CACHE_DIR=…\MCP\Models`, `MODEL_NAME=Xenova/multilingual-e5-large`, `RAG_DTYPE=q8` |
+| Books | `C:\Users\<ti>\AppData\Local\Programs\Python\Python3xx\python.exe` | `C:\LocalRAG\app\books_mcp_server.py` | `JAN_API_URL=http://127.0.0.1:1337/v1/chat/completions`, `JAN_MODEL=qwen3.6-35b-a3b` (obriši stare `INPUT_DIR` i `OUTPUT_DIR`) |
+| Knowledge | isto kao Books | `C:\LocalRAG\app\knowledge_mcp_server.py` | isto kao Books |
+| Local-Rag | `npx` | `-y`, `mcp-local-rag` | `BASE_DIR=C:\LocalRAG\Documents`, `DB_PATH=C:\LocalRAG\RAG_DB`, `CACHE_DIR=C:\LocalRAG\Models`, `MODEL_NAME=Xenova/multilingual-e5-large`, `RAG_DTYPE=q8` |
 
 **Local-Rag drži isključen dok se nova baza ne napravi.** Za dodavanje i pretragu mora se koristiti isti model; baza pamti svoj model u `RAG_DB\_model.json`, a skripte odbijaju drugi.
 
 **Qwen reranker (opciono, bolji redosled rezultata):** u Local-Rag dodaj
 
 ```text
-RAG_RERANK_CMD=C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe C:\Users\nsimic\Downloads\MCP\rerank_qwen.py --query {query} --top {top}
+RAG_RERANK_CMD=C:\Users\<ti>\AppData\Local\Programs\Python\Python3xx\python.exe C:\LocalRAG\app\rerank_qwen.py --query {query} --top {top}
 RAG_RERANK_TIMEOUT_MS=30000
-JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions
+JAN_API_URL=http://127.0.0.1:1337/v1/chat/completions
 JAN_MODEL=qwen3.6-35b-a3b
 ```
 
@@ -312,7 +311,7 @@ Podešavanja: `LEARN_CARDS_PER_PAGE` (12), `LEARN_LANGUAGE`, `LEARN_IMAGE_FORMAT
 
 ## 10. Prenos na drugi računar
 
-Kopira se ceo folder MCP, najbolje na istu putanju (`C:\Users\<korisnik>\Downloads\MCP`). Programi se ne kopiraju, nego ih instalira `install.ps1`.
+Kopira se ceo folder projekta, najbolje na istu putanju (npr. `C:\LocalRAG`). Programi se ne kopiraju, nego ih instalira `install.ps1`.
 
 ### Šta se kopira
 
@@ -326,11 +325,11 @@ Kopira se ceo folder MCP, najbolje na istu putanju (`C:\Users\<korisnik>\Downloa
 | `Input_Books\` | da, ako ima knjiga koje čekaju |  |
 | `Input_Done\` | po želji | originali; trebaju samo za dodavanje slika |
 | `Models\` | ne mora | sam se preuzme pri prvom pokretanju (treba internet) |
-| `_duplicates\`, `_reports\` | ne mora | izbačene kopije i izveštaji |
+| `Logs\`, `Reports\` | ne mora | izbačene kopije i izveštaji |
 
 ### Koraci
 
-1. Zatvori panel i Jan (da niko ne piše u bazu), pa kopiraj folder MCP (spoljni disk ili mreža).
+1. Zatvori panel i Jan (da niko ne piše u bazu), pa kopiraj folder projekta (spoljni disk ili mreža).
 2. Na novom računaru instaliraj Python, Tesseract, Node.js i Jan (poglavlje 2).
 3. U folderu MCP:
 
@@ -338,12 +337,12 @@ Kopira se ceo folder MCP, najbolje na istu putanju (`C:\Users\<korisnik>\Downloa
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
 4. U Janu dodaj tri servera sa vrednostima koje je skripta ispisala (poglavlje 8).
-5. VPN za Qwen; Docker po želji: `docker build -t knowledge-code docker_code`.
+5. Pokreni LLM server; Docker po želji: `docker build -t knowledge-code docker_code`.
 6. Provera: `py books_mcp_server.py --check`, `py knowledge_mcp_server.py --check` i `py books_mcp_server.py --rag-missing` (treba 0).
 
 ### RAG baza i putanje
 
-Baza pamti punu putanju svake knjige (npr. `C:\Users\nsimic\Downloads\MCP\Documents\Python\x.md`).
+Baza pamti punu putanju svake knjige (npr. `C:\LocalRAG\Documents\Python\x.md`).
 
 - **Ista putanja** na novom računaru → sve radi odmah.
 - **Druga putanja** (drugo korisničko ime, drugi disk) → pretraga radi, ali `--rag-missing` vidi sve knjige kao nove, a ponovno ubacivanje bi napravilo duplikate. Tada ili obriši `RAG_DB` i pokreni `py build_rag_db.py` (danima), ili traži od Claude-a komandu koja prepravi putanje u bazi.
@@ -367,8 +366,8 @@ Sistem nikad ne briše knjige: duplikati idu u `_duplicates\`, gotovi originali 
 
 | Simptom | Uzrok | Rešenje |
 | --- | --- | --- |
-| `can't open file …` | Nisi u folderu MCP | `cd C:\Users\nsimic\Downloads\MCP` |
-| `(no model – will be done later)`, `URLError`, timeout | VPN isključen ili `JAN_API_URL` nije postavljen | Uključi VPN; posle `setx` otvori nov PowerShell |
+| `can't open file …` | Nisi u folderu app | `cd C:\LocalRAG\app` |
+| `(no model – will be done later)`, `URLError`, timeout | LLM server nedostupan ili `JAN_API_URL` nije postavljen | Pokreni server; posle `setx` otvori nov PowerShell |
 | Server crven u Janu | Promenjena skripta ili pogrešna putanja | Proveri putanju (nova imena skripti), isključi pa uključi prekidač |
 | `Retryable commit conflict` | Neko drugi piše u bazu | Ne pretražuj RAG dok posao radi; kasnije `--rag-ingest-missing` |
 | Posao stane sa `⚠ disk` | Manje od 8 GB slobodno | Oslobodi prostor na C:, pokreni ponovo (nastavlja) |
@@ -380,3 +379,27 @@ Sistem nikad ne briše knjige: duplikati idu u `_duplicates\`, gotovi originali 
 | Tekst „vertikalan“, jedna reč po redu | Stara konverzija | `py books_mcp_server.py --clean-file "Documents\…\knjiga.md" --force` |
 
 Ako greška nije u tabeli: u panelu otvori **Job history** → **output** tog posla i pošalji ispis Claude-u.
+
+## 12. Destileria – svo znanje jedne oblasti, bez ponavljanja
+
+Destileria čita **svaki deo svake knjige** jedne oblasti i svaku stvar zapiše jednom: komandu, opciju, funkciju, pojam, savet. Ono što druge knjige dodaju dopiše se, a primeri se stvarno pokreću. Rezultat su strane i Anki kartice za učenje.
+
+| Korak | Šta se dešava |
+| --- | --- |
+| 1. Izvlačenje | Knjige od najnovije ka starijoj; Qwen iz svakog dela teksta izvuče stavke (ključ npr. `ls -d`, pitanje, kratak odgovor, primer). Tekst koji je bar 70% isti kao već pročitan se preskače. |
+| 2. Spajanje | Ista stavka iz više knjiga postaje jedna; nove pojedinosti se dopišu, novija knjiga ima prednost, neslaganja se označe; broji se koliko knjiga je potvrđuje. |
+| 3. Provera | Svaki primer se pokrene u Docker kontejneru bez mreže: bash u `destileria-bash` (Ubuntu sa probnim fajlovima), Python u `knowledge-code`. Čuva se stvarni ispis. |
+| 4. Dokumentacija | Za svaku komandu iz bar 2 knjige poredi se njen `--help`; korisne opcije koje nijedna knjiga ne pominje dodaju se uz oznaku „iz dokumentacije“. |
+| 5. Pokrivenost | Svaki deo teksta ima status (izvučeno, duplikat, bez znanja); nasumičnih 5% pročitanih delova se ponovo proveri i dopuni; rezultat je procenat. |
+| 6. Strane | Teme po sekcijama, `000_Index.md`; `review.md` pokazuje šta traži tvoju odluku. |
+| 7. Kartice | Jedna kartica po stavci (pitanje → odgovor + primer kao slika + stvarni ispis) → `Linux_destileria.apkg`. |
+
+Pokretanje (ne treba RAG baza, pa može dok se baza pravi):
+
+```powershell
+py destileria.py --build-image
+py destileria.py --run Linux
+py destileria.py --status Linux
+```
+
+U panelu je to korak 7, a provere su sada korak 8. Prekid (Ctrl+C ili Stop) ne gubi ništa: sledeće pokretanje nastavlja. Sve je u `Documents\_Destileria\<oblast>\`.

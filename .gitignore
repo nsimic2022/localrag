@@ -1,31 +1,31 @@
-# Data – books, converted text, databases and models stay on the computer (size + copyright)
+# Your data stays on your computer (size + copyright): books, converted text, databases, models
 Input_Books/
 Input_Done/
-Ulaz_Knjige/
-Ulaz_Gotovo/
 Documents/
-Dokumenti/
 RAG_DB/
-RAG_Baza/
 Models/
-Modeli/
-_duplicates/
-_duplikati/
-_reports/
-Reports/
 Logs/
-_izvestaji/
+Reports/
+_duplicates/
+_reports/
 nodejs/
+*.lnk
 
 # Local settings and runtime files
+app/panel_settings.json
 panel_settings.json
 window_profile/
-panel_podesavanja.json
 *.part
 *.log
+
+# Python / tools
 __pycache__/
 *.pyc
 .venv/
 venv/
+.pytest_cache/
+.ruff_cache/
+
+# OS
 .DS_Store
 Thumbs.db

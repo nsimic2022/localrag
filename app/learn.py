@@ -286,7 +286,7 @@ def make_cards(domain: str, topic: str = "", force: bool = False) -> str:
         n_cards += len(cards)
         say(f"   ✅ {len(cards)} cards")
     return (f"\n🃏 Cards for '{domain}': {made} pages done ({n_cards} cards), {skipped} unchanged (kept), {failed} failed"
-            + ("\n   Failed pages: run again (VPN on?) – done pages are kept." if failed else ""))
+            + ("\n   Failed pages: run again (LLM server reachable?) – done pages are kept." if failed else ""))
 
 
 # ===================================================================

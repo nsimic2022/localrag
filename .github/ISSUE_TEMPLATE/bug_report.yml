@@ -1,0 +1,31 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Job output
+      description: Paste the relevant part of the job output (panel → Job history → output, or `Logs/jobs/*.txt`). Please don't paste copyrighted book text; a few lines are enough.
+      render: text
+  - type: dropdown
+    id: step
+    attributes:
+      label: Which step?
+      options: [Conversion, Cleanup, Duplicates, RAG database / search, Knowledge (encyclopedia), Learn / Anki, Destileria, Control panel, Installer, Other]
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Python version, LLM server and model (e.g. "Windows 11, Python 3.12, Jan + Qwen3.6-35B-A3B")
+    validations:
+      required: true

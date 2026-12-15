@@ -409,7 +409,7 @@ class JanVision:
             data = self._http("GET", f"{base}/v1/models", timeout=4)
             ids = [m.get("id", "") for m in data.get("data", [])]
         except Exception as exc:
-            self.reason = f"The API is not reachable at {base} ({type(exc).__name__}) – is the VPN / server on?"
+            self.reason = f"The API is not reachable at {base} ({type(exc).__name__}) – is the LLM server running?"
             return
         if JAN_MODEL:
             self.model = JAN_MODEL

@@ -1,19 +1,21 @@
-# GUIDE – Books · Cleanup · RAG database · Knowledge
+# LocalRAG – full guide
 
-Folder: `C:\Users\nsimic\Downloads\MCP`
+Books · Cleanup · RAG database · Knowledge · Learn · Destileria
+
+Examples assume the project lives in `C:\LocalRAG` (any folder works; called **the project folder** below).
 Updated: 14 December 2026 (cleanup rules: **v7**, embedding model: **multilingual-e5-large**)
 
 ---
 
 ## 0. Control panel (the easy way)
 
-**Double-click the shortcut `MCP LocalRAG`** in the MCP folder (or on the Desktop). The panel opens in its own window at `http://127.0.0.1:8765` (only this computer can reach it).
+**Double-click the shortcut `LocalRAG`** in the project folder (or on the Desktop). The panel opens in its own window at `http://127.0.0.1:8765` (only this computer can reach it).
 Keep the black window open while you work: closing it stops the panel and the running job.
 
-- **System** (top): books waiting, cleaned Markdown, Qwen server (VPN), Docker, free disk space, auto-add to RAG. Dots: 🟢 OK · 🟡 needs attention · 🔴 missing/error · ⚪ not applicable.
+- **System** (top): books waiting, cleaned Markdown, LLM server, Docker, free disk space, auto-add to RAG. Dots: 🟢 OK · 🟡 needs attention · 🔴 missing/error · ⚪ not applicable.
 - **Knowledge base by domain**: one row per domain (books, encyclopedia, topics done, new books, code examples).
 - **Next steps**: the panel tells you which step to run and why ("go →" scrolls to the button).
-- **Steps 1–7**: every button shows *What / When / Why / Takes*. Risky actions ask for confirmation. Steps that need Qwen are marked **VPN**.
+- **Steps 1–7**: every button shows *What / When / Why / Takes*. Risky actions ask for confirmation. Steps that need the LLM are marked **LLM**.
 - **Live output** (right) with **■ Stop**. Finished work is kept and the next run continues.
 - While a job runs, **stage tiles** (e.g. *Read & OCR → Filter & clean → Fix code → RAG: chunk + embed*) and a progress bar ("Book 12 of 58") sit above the output.
 - **Job history**: every job with its full output (`Logs\`).
@@ -28,8 +30,8 @@ Every command in this guide also works from PowerShell; the panel runs the same 
 
 **Folder layout:**
 ```
-MCP\
-  MCP LocalRAG (shortcut)   ← start here: opens the panel in its own window
+LocalRAG\
+  LocalRAG (shortcut)   ← start here: opens the panel in its own window
   README.md, GUIDE.md
   app\                      ← all scripts, rules, Docker files, icon, panel settings
   Input_Books\  Input_Done\  Documents\  RAG_DB\  Models\     ← your data
@@ -37,7 +39,7 @@ MCP\
   Reports\                  ← duplicates, rejected code, benchmarks
 ```
 The black console window of the panel starts minimised; closing it stops the panel and the running job.
-In PowerShell, run the scripts from the app folder: `cd C:\Users\nsimic\Downloads\MCP\app`.
+In PowerShell, run the scripts from the app folder: `cd C:\LocalRAG\app`.
 
 ```
 Input_Books\<domain>\book.pdf|epub|txt
@@ -56,7 +58,7 @@ Documents\<domain>\book.md        (+ book_images\ and fitness_assets.db for fitn
         ▼
 RAG_DB\  (LanceDB)  ──►  Qwen in Jan searches the books (query_documents)
         │
-        │  [4] knowledge_mcp_server.py – Qwen on the datacenter server
+        │  [4] knowledge_mcp_server.py – LLM server (OpenAI-compatible)
         │      topic map -> search per topic -> merge duplicates -> 1 page per topic -> code tested
         ▼
 Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automatically back into RAG
@@ -84,14 +86,13 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 | `embedding_benchmark.py` | Compares embedding models on your books (chapter 14.2). |
 | `rerank_qwen.py` | Optional Qwen reranker for Local-Rag (chapter 14.1). |
 | `learn.py` | Export of a domain to one file (JSON / SQLite / one .md) and Anki flash cards (chapter 17). |
-| (removed) `migrate_to_english.py` | The one-time rename from Serbian (chapter 16) is done; the script was removed. |
 | `install.ps1` | Prepares a new computer and prints the Jan settings (chapter 13). |
 | `docker_code\` | Dockerfile for running code examples in a container (optional, 10.6). |
 | `GUIDE.md`, `README.md` | This guide and a short overview. In VS Code: Ctrl+Shift+V. |
 
 **Who runs Tesseract?** Nobody by hand – it lives in `C:\Program Files\Tesseract-OCR\`; the script calls it for scanned pages and code screenshots.
-**Who runs Qwen?** The datacenter server `http://10.254.249.5:8000` (**VPN only**, no API key). Jan uses it for chat; the scripts call it directly for code repair, the encyclopedia and image descriptions.
-**Runs locally on the laptop (no VPN needed):** conversion, OCR, text cleanup, PEP8 (black), embeddings and RAG search.
+**Who runs the LLM?** Any OpenAI-compatible chat endpoint, set in `JAN_API_URL`: Jan's local server (`http://127.0.0.1:1337/v1/chat/completions`, the default), llama.cpp `llama-server`, vLLM, Ollama (`/v1`), LM Studio. Tested with **Qwen3.6-35B-A3B** on vLLM. Jan uses it for chat; the scripts call it directly for code repair, the encyclopedia, cards and image descriptions.
+**Runs locally without any LLM:** conversion, OCR, text cleanup, PEP8 (black), embeddings and RAG search.
 
 ---
 
@@ -100,19 +101,19 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 Easiest: `powershell -ExecutionPolicy Bypass -File .\install.ps1` (chapter 13). By hand:
 
 ```powershell
-cd C:\Users\nsimic\Downloads\MCP\app
+cd C:\LocalRAG\app
 py -m pip install -r requirements.txt                                   # includes black (PEP8)
-setx JAN_API_URL "http://10.254.249.5:8000/v1/chat/completions"
-setx JAN_MODEL "qwen3.6-35b-a3b"
+setx JAN_API_URL "http://127.0.0.1:1337/v1/chat/completions"   # your LLM server
+setx JAN_MODEL "qwen3.6-35b-a3b"                                 # optional; empty = automatic
 ```
 After `setx` **close and reopen PowerShell**. Check: `$env:JAN_API_URL` must print the address.
 
 - **Tesseract**: `C:\Program Files\Tesseract-OCR\tesseract.exe`. For Serbian books add `srp_latn.traineddata` from https://github.com/tesseract-ocr/tessdata_best to `tessdata\` (admin); the script then uses `eng+srp_latn`.
-- **Node.js** (for RAG): `winget` does not work on this laptop → https://nodejs.org/en/download → **Standalone Binary (.zip)** → unzip to `C:\Users\nsimic\nodejs\` so that `…\node-v…-win-x64\npx.cmd` exists. (Elsewhere: env `RAG_NPX` = full path to `npx.cmd`.)
+- **Node.js** (for RAG): `winget install OpenJS.NodeJS.LTS`, or without admin rights: https://nodejs.org/en/download → **Standalone Binary (.zip)** → unzip to `%USERPROFILE%\nodejs\` so that `…\node-v…-win-x64\npx.cmd` exists. (Elsewhere: env `RAG_NPX` = full path to `npx.cmd`.)
 - **Check:**
   ```powershell
   py books_mcp_server.py --check          # everything ✅
-  py knowledge_mcp_server.py --check      # RAG search ✅ and Qwen ✅ (VPN on)
+  py knowledge_mcp_server.py --check      # RAG search ✅ and LLM ✅
   ```
 
 ---
@@ -120,7 +121,7 @@ After `setx` **close and reopen PowerShell**. Check: `$env:JAN_API_URL` must pri
 ## 3. Main workflow
 
 ### 3.1 New books (every time)
-Drop them into `Input_Books\<domain>\`, VPN on, then (panel step 1, or):
+Drop them into `Input_Books\<domain>\`, LLM server running, then (panel step 1, or):
 (Also accepted: `.html`/`.htm` – menus, ads and scripts are removed, code blocks kept; `.py`/`.sh` – become a "code source":
 the leading docstring/comment as text, the list of functions, and the code in one block; `.ipynb` – markdown cells as text,
 code cells as code. Subfolders are kept, so a whole project folder can be dropped in. `main.py` becomes `main_py.md`.)
@@ -140,7 +141,7 @@ Qwen proposes the new topics by comparing the chapters of books added after the 
 
 ### 3.2 How far is it? (progress)
 ```powershell
-cd C:\Users\nsimic\Downloads\MCP\app
+cd C:\LocalRAG\app
 $all = Get-ChildItem .\Documents -Recurse -Filter *.md | Where-Object FullName -notmatch '_Knowledge'
 $ok  = $all | Where-Object { (Get-Content $_.FullName -TotalCount 5) -match 'cleaned: v7' }
 "Cleaned: $($ok.Count) / $($all.Count)"
@@ -160,7 +161,7 @@ py books_mcp_server.py --rag-ingest-missing              # adds what is missing,
 
 ## 4. books_mcp_server.py from PowerShell
 
-**Always `cd` into the app folder first** – `cd C:\Users\nsimic\Downloads\MCP\app` (otherwise: `can't open file ...`).
+**Always `cd` into the app folder first** – `cd C:\LocalRAG\app` (otherwise: `can't open file ...`).
 
 ### 4.1 Conversion
 | Command | What it does |
@@ -187,7 +188,7 @@ the text is not touched. Run it **before** building the RAG database. EPUB books
 | `py books_mcp_server.py --clean-existing [--domain Python] [--limit N] [--no-llm] [--force]` | All files not cleaned with the latest rules |
 | `py books_mcp_server.py --rejected-report` | Code Qwen could not fix (11.5) |
 
-`Qwen: code 110/110` while running = Qwen works. `(no model – will be done later)` = no VPN or `JAN_API_URL` not set; the file is marked `no-llm` and fixed on the next `--clean-existing`.
+`Qwen: code 110/110` while running = Qwen works. `(no model – will be done later)` = LLM server unreachable or `JAN_API_URL` not set; the file is marked `no-llm` and fixed on the next `--clean-existing`.
 
 ### 4.3 Duplicates
 | Command | What it does |
@@ -215,9 +216,9 @@ After every script or setting change: **toggle the server off and on**.
 | Field | Value |
 |---|---|
 | Transport | `STDIO` |
-| Command | `C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe` |
-| Arguments | `C:\Users\nsimic\Downloads\MCP\app\books_mcp_server.py` |
-| Env | `JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions`, `JAN_MODEL=qwen3.6-35b-a3b` |
+| Command | `C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\python.exe` |
+| Arguments | `C:\LocalRAG\app\books_mcp_server.py` |
+| Env | `JAN_API_URL=http://127.0.0.1:1337/v1/chat/completions`, `JAN_MODEL=qwen3.6-35b-a3b` |
 
 Remove the old `INPUT_DIR` / `OUTPUT_DIR` env values (they pointed to the Serbian folders); without them the script uses `Input_Books` / `Documents`.
 
@@ -236,14 +237,14 @@ Remove the old `INPUT_DIR` / `OUTPUT_DIR` env values (they pointed to the Serbia
 For big batches, PowerShell or the panel is better (progress, easy stop).
 
 ### 5.2 Knowledge (`knowledge_mcp_server.py`)
-Same Command and Env as above, Arguments `C:\Users\nsimic\Downloads\MCP\app\knowledge_mcp_server.py`.
+Same Command and Env as above, Arguments `C:\LocalRAG\app\knowledge_mcp_server.py`.
 Tools: `check_knowledge_environment`, `make_topic_map`, `show_topic_map`, `write_topic`, `write_all_topics`, `knowledge_status`, `stop_knowledge_job`, `read_topic`, `probe_search`.
 
 ### 5.3 Local-Rag (`npx -y mcp-local-rag`)
 ```
-BASE_DIR   = C:\Users\nsimic\Downloads\MCP\Documents
-DB_PATH    = C:\Users\nsimic\Downloads\MCP\RAG_DB
-CACHE_DIR  = C:\Users\nsimic\Downloads\MCP\Models
+BASE_DIR   = C:\LocalRAG\Documents
+DB_PATH    = C:\LocalRAG\RAG_DB
+CACHE_DIR  = C:\LocalRAG\Models
 MODEL_NAME = Xenova/multilingual-e5-large
 RAG_DTYPE  = q8
 ```
@@ -267,8 +268,8 @@ Search across all books. It does not convert anything – it only reads `.md` fr
 From PowerShell:
 ```powershell
 $env:MODEL_NAME="Xenova/multilingual-e5-large"; $env:RAG_DTYPE="q8"
-$RAG = @("-y","mcp-local-rag","--db-path","C:\Users\nsimic\Downloads\MCP\RAG_DB","--cache-dir","C:\Users\nsimic\Downloads\MCP\Models")
-$NPX = (Get-ChildItem C:\Users\nsimic\nodejs\node-v*\npx.cmd | Select-Object -First 1).FullName
+$RAG = @("-y","mcp-local-rag","--db-path","C:\LocalRAG\RAG_DB","--cache-dir","C:\LocalRAG\Models")
+$NPX = (Get-ChildItem %USERPROFILE%\nodejs\node-v*\npx.cmd | Select-Object -First 1).FullName
 & $NPX @RAG status
 & $NPX @RAG query "asyncio gather timeout"
 ```
@@ -277,14 +278,14 @@ $NPX = (Get-ChildItem C:\Users\nsimic\nodejs\node-v*\npx.cmd | Select-Object -Fi
 
 ## 7. VS Code
 
-**File → Open Folder** → the MCP folder. Terminal **Ctrl+`** – all commands work the same. Preview `.md` with **Ctrl+Shift+V**; hidden markers (`<!-- … -->`) are visible only in the source.
+**File → Open Folder** → the project folder. Terminal **Ctrl+`** – all commands work the same. Preview `.md` with **Ctrl+Shift+V**; hidden markers (`<!-- … -->`) are visible only in the source.
 
 ---
 
 ## 8. Everyday use
 
 - **Programming books:** drop into `Input_Books\Python\` (or `Linux\`, `AI\`, a new folder) → panel step 1 **Convert new books** → step 2 duplicates now and then → step 5 **Update encyclopedia**.
-- **Fitness / sport books:** `Input_Books\fitness\` (also `sport\`, `trening\`, `yoga\`…). The category comes from the **folder**, not the name. Images → `Documents\fitness\<book>_images\` + `fitness_assets.db`. The datacenter server currently **does not accept images** → images wait as "pending"; when the admin enables them: `--vision-test`, then `--describe-pending`.
+- **Fitness / sport books:** `Input_Books\fitness\` (also `sport\`, `trening\`, `yoga\`…). The category comes from the **folder**, not the name. Images → `Documents\fitness\<book>_images\` + `fitness_assets.db`. If your LLM server does not accept images, images wait as "pending"; once it does: `--vision-test`, then `--describe-pending`.
 
 ---
 
@@ -292,8 +293,8 @@ $NPX = (Get-ChildItem C:\Users\nsimic\nodejs\node-v*\npx.cmd | Select-Object -Fi
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `can't open file ...` | Not in the app folder | `cd C:\Users\nsimic\Downloads\MCP\app` |
-| `(no model – will be done later)` | VPN off or `JAN_API_URL` not set | Chapter 2; the file gets `no-llm` and is fixed by the next `--clean-existing` |
+| `can't open file ...` | Not in the app folder | `cd C:\LocalRAG\app` |
+| `(no model – will be done later)` | LLM server unreachable or `JAN_API_URL` not set | Chapter 2; the file gets `no-llm` and is fixed by the next `--clean-existing` |
 | Server shown as `127.0.0.1:1337` | `JAN_API_URL` not set in that window | Chapter 2 |
 | Stuck on one book with no output for minutes | Bug in the cleanup rules | **Ctrl+C** (nothing breaks), tell Claude the book name |
 | `Retryable commit conflict` | Someone else writes to RAG (Local-Rag in Jan) | Retried 3×; otherwise `--rag-ingest-missing` later |
@@ -301,7 +302,7 @@ $NPX = (Get-ChildItem C:\Users\nsimic\nodejs\node-v*\npx.cmd | Select-Object -Fi
 | `npx not found` | No Node.js | Chapter 2 |
 | `pep8 0` everywhere | black missing | `py -m pip install black` |
 | `--vision-test`: "At most 0 image(s)…" | Images disabled on the server | Admin: vLLM `--limit-mm-per-prompt '{"image": 4}'` |
-| `URLError` / timeout to 10.254.249.5 | VPN off | Turn VPN on |
+| `URLError` / timeout to the LLM | Server down / wrong URL | Start the server, check `JAN_API_URL` |
 | `EPUB is damaged` | Broken file | Download the book again |
 | Scanned PDF takes long but `page X/Y` changes | OCR page by page | Wait |
 | "Vertical" text, one word per line | Old PDF extraction | Fixed (11.1); `--clean-file "…" --force` |
@@ -372,7 +373,7 @@ The old `ZNANJE_*` names still work.
 ### 10.5 Problems
 | Symptom | Fix |
 |---|---|
-| `Qwen: ❌ … (VPN on?)` | Turn VPN on; after 3 errors in a row `--all` stops – run again |
+| `Qwen: ❌ … (LLM server reachable?)` | Start the LLM server; after 3 errors in a row `--all` stops – run again |
 | `No topic map` | First `--map Python` |
 | Topic uses few books | Add better queries (English, function names) to `_topic_map.json`, then `--topic … --force` |
 | Page has an error | Check the `[K#]` source in the book; `--topic … --force` |
@@ -427,19 +428,19 @@ Cleanup: seconds per book; Qwen: many short calls (parallel); RAG add: the longe
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INPUT_DIR` / `OUTPUT_DIR` | `MCP\Input_Books` / `MCP\Documents` | Input books / output `.md` |
+| `INPUT_DIR` / `OUTPUT_DIR` | `<project>\Input_Books` / `<project>\Documents` | Input books / output `.md` |
 | `TESSERACT_CMD` | `C:\Program Files\Tesseract-OCR\tesseract.exe` | Tesseract |
 | `OCR_LANG` | `auto` | e.g. `eng+srp_latn` |
 | `OCR_SCREENSHOTS` | `1` | OCR code screenshots in text books |
 | `VISION` | `auto` | `off` = never call the vision model |
-| `JAN_API_URL` | `http://127.0.0.1:1337/...` | Here: `http://10.254.249.5:8000/v1/chat/completions` |
-| `JAN_MODEL` | (auto) | `qwen3.6-35b-a3b` |
+| `JAN_API_URL` | `http://127.0.0.1:1337/...` | Any OpenAI-compatible endpoint |
+| `JAN_MODEL` | (auto) | e.g. `qwen3.6-35b-a3b` |
 | `FITNESS_FOLDERS` | `fitness,sport,…` | Subfolders whose images are kept |
 | `CLEAN` / `CLEAN_LLM` / `CLEAN_PARALLEL` / `CLEAN_MARKERS` | `1` / `auto` / `6` / `1` | Cleanup on, Qwen use, parallel calls, hidden markers (old `SREDI_*` still work) |
 | `MIN_FREE_GB` | `8` | Stop when the disk is this full |
 | `RAG_AUTO_INGEST` | `1` | `0` = don't add to RAG automatically |
-| `RAG_DB_PATH` | `MCP\RAG_DB` | Database folder |
-| `RAG_CACHE_DIR` | `MCP\Models` | Model cache |
+| `RAG_DB_PATH` | `<project>\RAG_DB` | Database folder |
+| `RAG_CACHE_DIR` | `<project>\Models` | Model cache |
 | `RAG_MODEL_NAME` | `Xenova/multilingual-e5-large` | Embedding model (same as Local-Rag in Jan) |
 | `RAG_DTYPE` | `q8` | Model precision |
 | `RAG_NPX` | (searched) | Full path to `npx.cmd` |
@@ -449,11 +450,11 @@ Knowledge: see 10.4.
 
 ## 13. Moving to another computer
 
-Copy the whole `MCP` folder – **best to the same path** `C:\Users\<user>\Downloads\MCP`. Then in that folder:
+Copy the whole project folder – **best to the same path** (e.g. `C:\LocalRAG`). Then in that folder:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
-It renames old Serbian names if it finds them, checks folders, installs Python packages, checks Tesseract, Node.js and Docker, sets `JAN_API_URL`/`JAN_MODEL`, runs `--check` and **prints the exact Jan settings** for that computer. Add the three servers in Jan, connect the VPN, build the Docker image if you want it.
+It creates the folders, installs Python packages, checks Tesseract, Node.js and Docker, sets `JAN_API_URL`/`JAN_MODEL`, runs `--check` and **prints the exact Jan settings** for that computer. Add the three servers in Jan, start your LLM server, build the Docker image if you want it.
 
 ⚠️ **The RAG database stores the full path of every book.** Same path → works immediately. Different path → search works, but `--rag-missing` sees every book as new; rebuild the database (`build_rag_db.py`) or ask Claude for a path-fix command.
 
@@ -466,12 +467,12 @@ Not needed on the new computer: `Logs\`, `Reports\`, `Input_Done\`, `Documents\_
 ### 14.1 Qwen reranker (optional)
 The embedding model finds 20–30 candidates, Qwen orders them by real relevance. Jan → Local-Rag → Env:
 ```
-RAG_RERANK_CMD=C:\Users\nsimic\AppData\Local\Programs\Python\Python315\python.exe C:\Users\nsimic\Downloads\MCP\app\rerank_qwen.py --query {query} --top {top}
+RAG_RERANK_CMD=C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\python.exe C:\LocalRAG\app\rerank_qwen.py --query {query} --top {top}
 RAG_RERANK_TIMEOUT_MS=30000
-JAN_API_URL=http://10.254.249.5:8000/v1/chat/completions
+JAN_API_URL=http://127.0.0.1:1337/v1/chat/completions
 JAN_MODEL=qwen3.6-35b-a3b
 ```
-Each search takes a few seconds longer; without VPN the original order is kept. In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
+Each search takes a few seconds longer; if the LLM is unreachable the original order is kept. In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
 
 ### 14.2 Embedding benchmark
 Panel step 8 → **Compare embedding models (optional)** (or `py embedding_benchmark.py`). Builds small test databases in `Reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `Reports\embedding_benchmark.md`.
@@ -492,23 +493,12 @@ Protection: the database records its model (`RAG_DB\_model.json`); the scripts r
 
 ---
 
-## 16. Rename from Serbian (one time, 14 Dec 2026)
-
-`migrate_to_english.py` renames the old folders (`Ulaz_Knjige → Input_Books`, `Dokumenti → Documents`, `Ulaz_Gotovo → Input_Done`, `RAG_Baza → RAG_DB`, `Modeli → Models`, `_izvestaji → _reports`, `_duplikati → _duplicates`, `_Znanje → _Knowledge`, `docker_kod → docker_code`), the data files (`_mapa_tema.json → _topic_map.json`, `_stanje.json → _state.json`, `000_Indeks.md → 000_Index.md`, plans, reports, panel history), the keys inside them, the hidden markers inside every `.md`, and `*_slike` image folders with their links. Then it removes the old Serbian scripts.
-```powershell
-py migrate_to_english.py --dry-run      # shows what it would do
-py migrate_to_english.py
-```
-The scripts also still read old names and markers, so nothing breaks if something was missed.
-
----
-
 ## 17. Learn – one knowledge file per domain and Anki cards
 
 When a domain's encyclopedia is written (or updated), panel step 6 **Export + cards + Anki** does everything; or:
 ```powershell
 py learn.py --export Python      # Documents\_Knowledge\Python\_export\
-py learn.py --cards Python       # Qwen writes cards (VPN); only new or changed pages are redone
+py learn.py --cards Python       # the LLM writes cards; only new or changed pages are redone
 py learn.py --anki Python        # _export\Python_cards.apkg
 py learn.py --all Python         # all three
 py learn.py --status Python

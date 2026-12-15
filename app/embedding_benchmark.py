@@ -205,9 +205,9 @@ def make_questions(books: list, n: int, path: Path) -> list:
                 path.write_text(json.dumps(qs, ensure_ascii=False, indent=1), encoding="utf-8")
                 say(f"   question {len(qs)}/{n}: {j['en'][:90]}")
         except Exception as e:
-            say(f"   (Qwen: {type(e).__name__}: {str(e)[:120]} – VPN?)")
+            say(f"   (Qwen: {type(e).__name__}: {str(e)[:120]} – LLM server reachable?)")
             if tries > 5 and not qs:
-                raise SystemExit("Qwen does not answer – turn on the VPN and run again.")
+                raise SystemExit("The LLM server does not answer – start it (or check JAN_API_URL) and run again.")
     return qs
 
 
@@ -329,7 +329,7 @@ def main():
         books = sample_books(nb)
         bf.write_text(json.dumps([str(b.relative_to(DOK)) for b in books], ensure_ascii=False, indent=1), encoding="utf-8")
     say(f"📚 {len(books)} sample books from: " + ", ".join(sorted({b.parent.name for b in books})))
-    say("❓ Questions (Qwen, VPN needed)…")
+    say("❓ Questions (LLM server needed)…")
     qs = make_questions(books, nq, out / "questions.json")
     results = {}
     for nm in names:
