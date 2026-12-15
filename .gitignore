@@ -1,0 +1,31 @@
+# Your data stays on your computer (size + copyright): books, converted text, databases, models
+Input_Books/
+Input_Done/
+Documents/
+RAG_DB/
+Models/
+Logs/
+Reports/
+_duplicates/
+_reports/
+nodejs/
+*.lnk
+
+# Local settings and runtime files
+app/panel_settings.json
+panel_settings.json
+window_profile/
+*.part
+*.log
+
+# Python / tools
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# OS
+.DS_Store
+Thumbs.db

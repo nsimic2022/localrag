@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main, initial-import]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ruff
+      - run: ruff check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            app/requirements.txt
+            requirements-dev.txt
+      - run: pip install -r app/requirements.txt -r requirements-dev.txt
+      - name: Scripts start and print their help
+        run: |
+          python app/books_mcp_server.py --help
+          python app/knowledge_mcp_server.py --help
+          python app/destileria.py --help
+          python app/learn.py --help
+      - run: pytest -v
