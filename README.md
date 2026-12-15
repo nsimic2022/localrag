@@ -24,7 +24,7 @@ LocalRAG works through them for you:
 | **Convert** | Clean Markdown from PDF (text and scanned, with OCR), EPUB, HTML, `.py`, `.sh`, `.ipynb`. Code is recognised by its font and fenced. Running headers, indexes and tables of contents are removed. |
 | **Repair code** | Broken indentation is fixed and code is formatted with PEP 8. An LLM is used only for code that does not parse, and its answer is accepted only if the tokens stay the same. |
 | **De-duplicate** | Duplicate books are found by content (editions, renamed copies) and moved aside, never deleted. |
-| **Search** | A local vector database ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag), LanceDB, `multilingual-e5-large`) that your assistant searches over MCP. An LLM reranker is optional. |
+| **Search** | A local vector database ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag), LanceDB, `multilingual-e5-large`) that your assistant searches over MCP. Hybrid (meaning + exact words) search, re-ordered by a local multilingual reranker (bge-reranker-v2-m3) or the LLM. |
 | **Encyclopedia** | One merged page per topic built from all books, with code examples run in a sandbox. |
 | **Learn** | Export a domain to JSON, SQLite or one Markdown file, plus Anki decks with syntax-highlighted code cards. |
 | **Destileria** | Goes through every chunk of every book once. Each command, option or idea is kept once, confirmations and sources are counted, new details are merged in, and examples are tested in Docker. Coverage is measured. The result is a clean reference and a deck of cards. |
@@ -169,7 +169,8 @@ LocalRAG is a tool for working with books **you own or are licensed to use**. Do
 
 ## Roadmap
 
-- Domain profiles for Destileria (tech, fitness, philosophy, psychology, trading, general): a set of questions, roles and rules per domain, selected by folder.
+- Domain profiles and links between distilled items (prerequisites, alternatives, replaced-by) → learning order and a domain map.
+- Measured reliability: share of claims in the encyclopedia and Destileria output that are confirmed by the books.
 - A packaged portable release (zip with embedded Python).
 - macOS testing.
 

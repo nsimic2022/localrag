@@ -5,8 +5,8 @@ embedding_benchmark.py – which embedding model gives the best RAG database for
 For each model it builds a small test database from the same sample of books (in a separate folder,
 in _reports\\embedding_test – the real RAG_DB is never touched), then asks the same questions and checks
 whether the right passage comes back. Questions are written by Qwen from random passages of the
-sample books, in English AND Serbian. Optionally every result list is also re-ranked by Qwen
-(rerank_qwen.py) to see how much that adds.
+sample books, in English AND Serbian. Every result list is also re-ranked (rerank.py: the local
+bge-reranker-v2-m3 and/or the LLM server) and searched with other keyword-boost weights, to see what helps.
 
 Measures: seconds per book, chunks per second, database size, hit@1 / hit@5 / hit@10 / MRR (EN and SR).
 Resumable: stop with Ctrl+C (or "Stop" in the panel) and run again – finished work is reused.
@@ -15,7 +15,10 @@ Resumable: stop with Ctrl+C (or "Stop" in the panel) and run again – finished 
   py embedding_benchmark.py --books 15 --questions 80  # smaller / faster
   py embedding_benchmark.py --models minilm,e5-large   # only some models
   py embedding_benchmark.py --dml                      # also a speed test of e5-large on the Intel GPU (DirectML)
-  py embedding_benchmark.py --no-rerank                # skip the Qwen re-ranking part
+  py embedding_benchmark.py --no-rerank                # skip the re-ranking part
+  py embedding_benchmark.py --models e5-large --rerankers local,llm --weights 0.6,0.9
+                                                       # tune search for the model RAG_DB uses:
+                                                       # rerankers local / llm, RAG_HYBRID_WEIGHT values
 """
 from __future__ import annotations
 
@@ -71,7 +74,7 @@ def find_npx():
 
 
 class Rag:
-    def __init__(self, db: Path, model: dict, device: str = "cpu"):
+    def __init__(self, db: Path, model: dict, device: str = "cpu", extra_env: dict = None):
         npx = find_npx()
         if not npx:
             raise SystemExit("npx not found – Node.js is needed (GUIDE 2.3)")
@@ -79,6 +82,7 @@ class Rag:
         env = dict(os.environ, BASE_DIR=str(DOK), DB_PATH=str(db), CACHE_DIR=str(CACHE),
                    MODEL_NAME=model["MODEL_NAME"], RAG_DTYPE=model["RAG_DTYPE"], RAG_DEVICE=device)
         env.pop("RAG_RERANK_CMD", None)
+        env.update(extra_env or {})
         env["PATH"] = str(Path(npx).parent) + os.pathsep + env.get("PATH", "")
         kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
         self.p = subprocess.Popen([npx, "-y", "mcp-local-rag"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -184,7 +188,7 @@ def make_questions(books: list, n: int, path: Path) -> list:
     qs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     if len(qs) >= n:
         return qs[:n]
-    from rerank_qwen import _post, MODEL
+    from rerank import _model, _post
     rnd = random.Random(7 + len(qs))
     cand = {b: passages(b) for b in books}
     cand = {b: v for b, v in cand.items() if v}
@@ -195,7 +199,7 @@ def make_questions(books: list, n: int, path: Path) -> list:
         b = rnd.choice(keys)
         para = rnd.choice(cand[b])
         try:
-            res = _post({"model": MODEL, "temperature": 0.3, "max_tokens": 300,
+            res = _post({"model": _model(), "temperature": 0.3, "max_tokens": 300,
                          "messages": [{"role": "system", "content": QSYS}, {"role": "user", "content": para}],
                          "chat_template_kwargs": {"enable_thinking": False}})
             txt = res["choices"][0]["message"]["content"]
@@ -242,11 +246,14 @@ def dir_size(p: Path) -> float:
     return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) / 1e9
 
 
-def run_model(name: str, model: dict, books: list, qs: list, out: Path, device: str, rerank_on: bool, speed_only: bool):
+def run_model(name: str, model: dict, books: list, qs: list, out: Path, device: str, rerankers: list, speed_only: bool,
+              weights: list = ("0.6",)):
     tag = name + ("-dml" if device == "dml" else "")
     db = out / tag
     stf = out / f"{tag}.json"
-    st = json.loads(stf.read_text(encoding="utf-8")) if stf.exists() else {"ingest": {}, "ranks": {}}
+    st = json.loads(stf.read_text(encoding="utf-8")) if stf.exists() else {"ingest": {}, "ranks": {}, "secs": {}}
+    st.setdefault("secs", {})
+    save = lambda: stf.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
     say(f"\n=== {tag}: {model['MODEL_NAME']} ({model['RAG_DTYPE']}, {device}) – {model['opis']}")
     rag = Rag(db, model, device)
     try:
@@ -257,60 +264,85 @@ def run_model(name: str, model: dict, books: list, qs: list, out: Path, device: 
             dt = time.time() - t0
             ch = int(r.get("chunkCount", 0)) if isinstance(r, dict) else 0
             st["ingest"][b.name] = {"s": round(dt, 1), "chunks": ch}
-            stf.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+            save()
             say(f"   [{len(st['ingest'])}/{len(books[:3] if speed_only else books)}] ingest {b.name[:60]}: {ch} chunks, {dt:.0f}s ({ch / max(dt, 0.1):.1f} chunks/s)")
-        if speed_only:
-            return st
-        for lang in ("en", "sr"):
-            key = lang
-            if len(st["ranks"].get(key, [])) == len(qs) and (not rerank_on or len(st["ranks"].get(key + "+rr", [])) == len(qs)):
-                continue
-            ranks, ranks_rr = [], []
-            for j, q in enumerate(qs, 1):
-                res = rag.tool("query_documents", {"query": q[lang], "limit": 20})
-                res = res if isinstance(res, list) else res.get("results", []) if isinstance(res, dict) else []
-                ranks.append(rank_of(res, q))
-                if rerank_on:
-                    from rerank_qwen import rerank
-                    ranks_rr.append(rank_of(rerank(q[lang], res, 10), q))
-                if j % 20 == 0:
-                    say(f"   {lang}: {j}/{len(qs)} questions")
-            st["ranks"][key] = ranks
-            if rerank_on:
-                st["ranks"][key + "+rr"] = ranks_rr
-            stf.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
     finally:
         rag.close()
+    if speed_only:
+        return st
+    from rerank import rerank
+    for w in weights:
+        keys = [f"{lang}|w{w}" + (f"|{e}" if e else "") for lang in ("en", "sr") for e in [""] + list(rerankers)]
+        if all(len(st["ranks"].get(k, [])) == len(qs) for k in keys):
+            continue
+        rag = Rag(db, model, device, {"RAG_HYBRID_WEIGHT": str(w)})
+        try:
+            for lang in ("en", "sr"):
+                base = f"{lang}|w{w}"
+                if all(len(st["ranks"].get(base + (f"|{e}" if e else ""), [])) == len(qs) for e in [""] + list(rerankers)):
+                    continue
+                ranks = {e: [] for e in [""] + list(rerankers)}
+                secs = {e: 0.0 for e in rerankers}
+                for j, q in enumerate(qs, 1):
+                    res = rag.tool("query_documents", {"query": q[lang], "limit": 20})
+                    res = res if isinstance(res, list) else res.get("results", []) if isinstance(res, dict) else []
+                    ranks[""].append(rank_of(res, q))
+                    for e in rerankers:
+                        t0 = time.time()
+                        ranks[e].append(rank_of(rerank(q[lang], res, 10, e), q))
+                        secs[e] += time.time() - t0
+                    if j % 20 == 0:
+                        say(f"   weight {w} · {lang}: {j}/{len(qs)} questions")
+                for e, r in ranks.items():
+                    st["ranks"][base + (f"|{e}" if e else "")] = r
+                for e, t in secs.items():
+                    st["secs"][f"{base}|{e}"] = round(t / max(1, len(qs)), 2)
+                save()
+        finally:
+            rag.close()
     st["db_gb"] = round(dir_size(db), 2)
-    stf.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    save()
     return st
 
 
+RR_NAME = {"local": "local reranker (bge-reranker-v2-m3)", "llm": "LLM reranker"}
+
+
 def report(results: dict, books: list, qs: list, out: Path) -> str:
-    L = ["# Embedding model test", "",
+    L = ["# Embedding model and search test", "",
          f"{len(books)} sample books · {len(qs)} questions (each in English and Serbian) · test databases in `{out}`", "",
-         "| Model | s / book | chunks / s | DB size (sample) | EN hit@1 | EN hit@5 | EN MRR | SR hit@1 | SR hit@5 | SR MRR |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "| Model / search | s / book | chunks / s | DB size (sample) | EN hit@1 | EN hit@5 | EN MRR | SR hit@1 | SR hit@5 | SR MRR | s / query |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     pct = lambda x: f"{100 * x:.0f}%"
+
+    def cells(st, suffix):
+        row = []
+        for lang in ("en", "sr"):
+            r = st.get("ranks", {}).get(lang + suffix)
+            m = metrics(r) if r else None
+            row += [pct(m["hit1"]), pct(m["hit5"]), f"{m['mrr']:.2f}"] if m else ["–", "–", "–"]
+        return row
+
     for tag, st in results.items():
         ing = st.get("ingest", {})
         s = sum(v["s"] for v in ing.values())
         ch = sum(v["chunks"] for v in ing.values())
-        row = [tag, f"{s / max(1, len(ing)):.0f}", f"{ch / max(s, 0.1):.1f}", f"{st.get('db_gb', 0):.2f} GB"]
-        for lang in ("en", "sr"):
-            r = st.get("ranks", {}).get(lang)
-            m = metrics(r) if r else None
-            row += [pct(m["hit1"]), pct(m["hit5"]), f"{m['mrr']:.2f}"] if m else ["–", "–", "–"]
-        L.append("| " + " | ".join(row) + " |")
-        if st.get("ranks", {}).get("en+rr") or st.get("ranks", {}).get("sr+rr"):
-            row = [f"↳ {tag} + Qwen rerank", "", "", ""]
-            for lang in ("en", "sr"):
-                r = st["ranks"].get(lang + "+rr")
-                m = metrics(r) if r else None
-                row += [pct(m["hit1"]), pct(m["hit5"]), f"{m['mrr']:.2f}"] if m else ["–", "–", "–"]
-            L.append("| " + " | ".join(row) + " |")
+        first = True
+        ws = sorted({k.split("|")[1][1:] for k in st.get("ranks", {}) if "|" in k})
+        for w in ws:
+            head = [tag if first else "", f"{s / max(1, len(ing)):.0f}" if first else "", f"{ch / max(s, 0.1):.1f}" if first else "",
+                    f"{st.get('db_gb', 0):.2f} GB" if first else ""]
+            L.append("| " + " | ".join([head[0] + f" · keyword weight {w}"] + head[1:] + cells(st, f"|w{w}") + [""]) + " |")
+            first = False
+            for e in ("local", "llm"):
+                if st["ranks"].get(f"en|w{w}|{e}") or st["ranks"].get(f"sr|w{w}|{e}"):
+                    sec = st.get("secs", {}).get(f"en|w{w}|{e}")
+                    L.append("| " + " | ".join([f"↳ + {RR_NAME[e]}", "", "", ""] + cells(st, f"|w{w}|{e}") +
+                                               [f"{sec:.2f}" if sec is not None else ""]) + " |")
     L += ["", "**How to read:** hit@5 = in how many questions the right passage was among the first 5 results "
-          "(what Qwen in Jan actually reads). MRR = 1.0 if it is always first. Higher is better.",
+          "(what the assistant in Jan actually reads). MRR = 1.0 if it is always first. Higher is better. "
+          "*keyword weight* = `RAG_HYBRID_WEIGHT` of mcp-local-rag (0 = meaning only; higher = exact words count more). "
+          "*s / query* = extra time the reranker adds per search.",
           "Speed of the full database ≈ total chunks of all books / chunks per second (see the RAG status for the chunk count)."]
     return "\n".join(L)
 
@@ -319,7 +351,12 @@ def main():
     out = Path(arg("--out", str(REP / "embedding_test")))
     nb, nq = int(arg("--books", "25")), int(arg("--questions", "120"))
     names = arg("--models", "minilm,e5-large,bge-m3").split(",")
-    rerank_on = "--no-rerank" not in sys.argv
+    rerankers = [] if "--no-rerank" in sys.argv else [e.strip() for e in arg("--rerankers", "local,llm").split(",") if e.strip()]
+    from rerank import local_ready
+    if "local" in rerankers and not local_ready():
+        say("⚪ local reranker not downloaded – skipped (py rerank.py --download)")
+        rerankers.remove("local")
+    weights = [w.strip() for w in arg("--weights", "0.6").split(",") if w.strip()]
     out.mkdir(parents=True, exist_ok=True)
     say(f"📂 Test databases: {out}   (the real RAG_DB is not touched)")
     bf = out / "books.json"
@@ -338,7 +375,8 @@ def main():
             say(f"⚠ unknown model {nm!r} – known: {', '.join(MODELS)}")
             continue
         try:
-            results[nm] = run_model(nm, MODELS[nm], books, qs, out, "cpu", rerank_on, False)
+            results[nm] = run_model(nm, MODELS[nm], books, qs, out, "cpu", rerankers if nm == "e5-large" else [], False,
+                                    weights if nm == "e5-large" else ["0.6"])
         except KeyboardInterrupt:
             say("\n🛑 Stopped – run again to continue.")
             return
@@ -348,7 +386,7 @@ def main():
         REPORT.write_text(report(results, books, qs, out), encoding="utf-8")
     if "--dml" in sys.argv:
         with contextlib.suppress(Exception):
-            results["e5-large-dml"] = run_model("e5-large", MODELS["e5-large"], books, qs, out, "dml", False, True)
+            results["e5-large-dml"] = run_model("e5-large", MODELS["e5-large"], books, qs, out, "dml", [], True)
     txt = report(results, books, qs, out)
     REPORT.write_text(txt, encoding="utf-8")
     say("\n" + txt + f"\n\n📄 {REPORT}")

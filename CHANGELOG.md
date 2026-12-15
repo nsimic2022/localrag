@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **Local reranker** (`app/rerank.py`): bge-reranker-v2-m3 (multilingual, int8) re-orders every search on the CPU, without the LLM server. Runs in Python (onnxruntime) or, where onnxruntime has no wheels (Python 3.15), in Node.js through the transformers.js that mcp-local-rag already installs. Falls back to the LLM reranker, then to the original order.
+- Panel step 8: *Download the local reranker*, *Test the reranker*, *Tune search* (keyword weight × rerankers, measured on your books).
+- Benchmark: `--rerankers local,llm` and `--weights` options, seconds per search in the report.
+
+### Changed
+- `rerank_qwen.py` is now a thin wrapper around `rerank.py` (old Jan settings keep working).
+
 ## [0.1.0] – 2026-12-15
 
 First public version.

@@ -50,6 +50,7 @@ BOOKS = str(APP / "books_mcp_server.py")
 KNOW = str(APP / "knowledge_mcp_server.py")
 BENCH = str(APP / "embedding_benchmark.py")
 BUILD_DB = str(APP / "build_rag_db.py")
+RERANK = str(APP / "rerank.py")
 LEARN = str(APP / "learn.py")
 DISTILL = str(APP / "destileria.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
@@ -309,12 +310,32 @@ ACTIONS = {
                         what="4 small examples through the container (the last one must report: no network).",
                         when="After building the image.", why="So code testing runs safely.",
                         cmd=lambda p: [PY, KNOW, "--docker-test"]),
+    "rr_download": dict(section="8", name="Download the local reranker", duration="2–10 min (~0.6 GB, once)",
+                        what="Downloads bge-reranker-v2-m3 (multilingual, int8) into Models\\. It re-orders every search in Jan by real "
+                             "relevance on this computer – no LLM server, no VPN. Resumes if interrupted.",
+                        when="Once. Then point RAG_RERANK_CMD in Jan at app\\rerank.py (GUIDE 14.1).",
+                        why="Better first results for code and Serbian questions, also when the LLM server is off.",
+                        cmd=lambda p: [PY, RERANK, "--download"]),
+    "rr_test": dict(section="8", name="Test the reranker", duration="10–30 s",
+                    what="Loads the local reranker, ranks 4 sample passages (English + Serbian) and shows the time per search; "
+                         "also tries the LLM reranker.",
+                    when="After the download, or when search in Jan feels slow.", why="Read-only – changes nothing.",
+                    cmd=lambda p: [PY, RERANK, "--test"]),
+    "search_tune": dict(section="8", name="Tune search: reranker & keyword weight", duration="1–3 h (first time; then minutes)", vpn=True,
+                        confirm="Builds a small test database from 25 sample books (Reports\\embedding_test, the real RAG database is "
+                                "not touched) and asks 120 questions with 3 keyword weights, with and without the rerankers. Continue?",
+                        what="Measures which settings find the right passage most often for YOUR books: RAG_HYBRID_WEIGHT 0.6 / 0.8 / 1.0, "
+                             "and the local vs LLM reranker (hit@5, MRR, seconds per search).",
+                        when="Once after downloading the reranker. Put the winning values into Jan (GUIDE 14.1).",
+                        why="Numbers instead of guessing.",
+                        cmd=lambda p: [PY, BENCH, "--models", "e5-large", "--rerankers", "local,llm", "--weights", "0.6,0.8,1.0"],
+                        file=f"{REPORTS.name}/embedding_benchmark.md"),
     "emb_test": dict(section="8", name="Compare embedding models (optional)", duration="several hours – run overnight", vpn=True,
                      confirm="OPTIONAL comparison only – the RAG database is already set to multilingual-e5-large. "
                              "This runs for hours and the first model it tests is the OLD small one (MiniLM), just as a baseline. Continue?",
                      what="Optional: compares the OLD small model (MiniLM, baseline), multilingual-e5-large (the one RAG_DB uses) "
                          "and bge-m3 on 25 sample books in test databases (Reports\\embedding_test), asks 120 Qwen-written questions in English and Serbian, with and without "
-                         "Qwen re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
+                         "re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
                      when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
                      cmd=lambda p: [PY, BENCH, "--dml"], file=f"{REPORTS.name}/embedding_benchmark.md"),
     "docker_build": dict(section="8", name="Build / rebuild Docker image", duration="3–15 min",

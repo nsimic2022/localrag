@@ -84,7 +84,7 @@ Documents\_Knowledge\<Domain>\NNN_topic.md   (+ 000_Index.md)  ──► automat
 | `knowledge_mcp_server.py` | Knowledge – merges the books of a domain into an encyclopedia (chapter 10). |
 | `build_rag_db.py` | Builds the RAG database from scratch, resumable (chapter 15). |
 | `embedding_benchmark.py` | Compares embedding models on your books (chapter 14.2). |
-| `rerank_qwen.py` | Optional Qwen reranker for Local-Rag (chapter 14.1). |
+| `rerank.py`, `reranker\` | Reranker for Local-Rag: local bge-reranker-v2-m3 or the LLM (chapter 14.1). `rerank_qwen.py` = old name, still works. |
 | `learn.py` | Export of a domain to one file (JSON / SQLite / one .md) and Anki flash cards (chapter 17). |
 | `install.ps1` | Prepares a new computer and prints the Jan settings (chapter 13). |
 | `docker_code\` | Dockerfile for running code examples in a container (optional, 10.6). |
@@ -464,18 +464,45 @@ Not needed on the new computer: `Logs\`, `Reports\`, `Input_Done\`, `Documents\_
 
 ## 14. Search quality
 
-### 14.1 Qwen reranker (optional)
-The embedding model finds 20–30 candidates, Qwen orders them by real relevance. Jan → Local-Rag → Env:
+### 14.1 Reranker (recommended)
+The embedding model finds 20–30 candidates; the reranker reads each one together with the question and puts the
+really relevant ones first. `app\rerank.py` has two engines:
+
+| Engine | What | Speed | Needs |
+|---|---|---|---|
+| **local** | `bge-reranker-v2-m3` (multilingual cross-encoder, int8, ~0.6 GB in `Models\`) on the CPU | a few seconds per search (**Test the reranker** shows yours) | one download; Node.js (already there) or Python `onnxruntime` |
+| **llm** | the LLM server scores the passages | several seconds, depends on the server | the LLM server |
+
+`RERANK_ENGINE=auto` (default) uses *local* if it is downloaded, otherwise *llm*; if both fail, the original order is
+kept – search never breaks.
+
+1. Panel step 8 → **Download the local reranker** (or `py rerank.py --download`), then **Test the reranker**.
+   On Python 3.15 there is no `onnxruntime` yet; the model then runs in Node.js with the transformers.js that
+   mcp-local-rag already installed (`app\reranker\rerank.mjs`). If it is not found: `npm install --prefix app\reranker`.
+2. Jan → Local-Rag → Env:
 ```
-RAG_RERANK_CMD=C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\python.exe C:\LocalRAG\app\rerank_qwen.py --query {query} --top {top}
+RAG_RERANK_CMD=C:\Users\<you>\AppData\Local\Programs\Python\Python3xx\python.exe C:\LocalRAG\app\rerank.py --query {query} --top {top}
 RAG_RERANK_TIMEOUT_MS=30000
+RAG_HYBRID_WEIGHT=0.6
 JAN_API_URL=http://127.0.0.1:1337/v1/chat/completions
-JAN_MODEL=qwen3.6-35b-a3b
 ```
-Each search takes a few seconds longer; if the LLM is unreachable the original order is kept. In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
+   (The old `rerank_qwen.py` still works – it now calls `rerank.py`.)
+3. **Keyword weight** `RAG_HYBRID_WEIGHT` (mcp-local-rag): 0 = meaning only, higher = exact words (command names,
+   functions, error codes) count more. Default 0.6. Panel step 8 → **Tune search** measures 0.6 / 0.8 / 1.0 with and
+   without the rerankers on your books; put the best values into Jan.
+
+In Jan's assistant instructions add: *"When searching the books, ALWAYS write the query in English, short, with technical terms."*
+
+| Env (`rerank.py`) | Default | Meaning |
+|---|---|---|
+| `RERANK_ENGINE` | `auto` | `auto` / `local` / `llm` / `off` |
+| `RERANK_MAX_TOKENS` | `384` | Question + passage length the model reads |
+| `RERANK_MODEL` | `onnx-community/bge-reranker-v2-m3-ONNX` | Any ONNX cross-encoder with `tokenizer.json` |
+| `RERANK_NODE_TIMEOUT_S` | `25` | Time limit of the Node.js path |
 
 ### 14.2 Embedding benchmark
 Panel step 8 → **Compare embedding models (optional)** (or `py embedding_benchmark.py`). Builds small test databases in `Reports\embedding_test` from 25 books with *all-MiniLM-L6*, *multilingual-e5-large* and *bge-m3*; Qwen writes 120 questions (English + Serbian); measures hit@5, MRR and speed. Report: `Reports\embedding_benchmark.md`.
+Only the search settings: `py embedding_benchmark.py --models e5-large --rerankers local,llm --weights 0.6,0.8,1.0` (= panel **Tune search**).
 
 ---
 

@@ -1,0 +1,7 @@
+{
+  "name": "localrag-reranker",
+  "private": true,
+  "type": "module",
+  "description": "Local cross-encoder reranker for LocalRAG (only needed if mcp-local-rag's copy of transformers.js is not found).",
+  "dependencies": { "@huggingface/transformers": "^4.3.2" }
+}

@@ -8,3 +8,5 @@ pytesseract>=0.3.10
 black>=24.0
 genanki>=0.13
 pygments>=2.15
+onnxruntime>=1.20; python_version < "3.15"     # local reranker in Python (no wheels for 3.15 yet: then Node.js runs it)
+tokenizers>=0.20; python_version < "3.15"
