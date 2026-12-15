@@ -96,7 +96,7 @@ def test_mojibake_is_repaired_when_ftfy_is_installed():
 def test_text_check_finds_and_counts_problems(tmp_path):
     import text_check as t
     txt = ("Google is big. It is per‐ sonal and personal. The confer- ence, a conference.\n\n"
-           + "Running Header\n" * 13 + "end.Next sentence here, a summary. S U M M A R Y �\n")
+           + "Running Header\n" * 21 + "end.Next sentence here, a summary. S U M M A R Y �\n")
     r = t.check_text(txt)
     for k in ("broken_hyphen", "repeated_line", "no_space", "letter_spaced", "replacement"):
         assert r["counts"][k] >= 1, k

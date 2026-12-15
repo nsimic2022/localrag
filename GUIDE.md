@@ -388,6 +388,26 @@ Runs with no network, read-only, `/tmp` in RAM, 1 GB / 1 CPU.
 
 ---
 
+### Text quality check
+Panel step 3 → **Check text quality (all books)** (or `py text_check.py [domain]`, `py text_check.py --book <file>`).
+Read-only. Lists, per book and in total, what is wrong in the text, with examples, and gives each book a score
+(problems per 10,000 words: 🟢 ≤ 2, 🟡 ≤ 10, 🔴 > 10). Report: `Reports\text_quality.md`.
+
+| Problem | Example | What happens |
+|---|---|---|
+| broken_hyphen | `per‐ sonal`, `confer- ence` | joined by the cleanup (a real compound such as `built-in` keeps its hyphen) |
+| typo_hyphen | `command‐line` (U+2010/U+2011) | becomes `command-line`, so search finds it |
+| mojibake | `donâ€™t` | repaired with ftfy |
+| letter_spaced | `S U M M A R Y` | joined when it is a word of the book |
+| dot_leaders | `Preface����` | becomes `Preface …` |
+| private_use | `` (Symbol font) | Greek letters and math signs mapped back (`α ∑ ≤ ∞ ∂`), other icons removed |
+| replacement | `Reserve�s` | a letter is lost in the PDF – only a new conversion with OCR helps |
+| repeated_line, long_paragraph, garbage | page headers left, merged paragraphs, bad OCR | report only |
+| no_space, glued_words | `end.Next`, `thequickbrownfox` | info only (often code names) |
+
+**Clean up existing Markdown** applies the fixable ones also to books cleaned earlier – quickly, without the LLM –
+and removes those books from `RAG_DB\_progress.json`, so the next *Build the RAG database* re-adds them.
+
 ## 11. Markdown cleanup – what exactly happens
 
 Automatic for every new book; for existing ones `--clean-existing`. The original of every file is saved in `Documents\_original_md.zip` before the first change.

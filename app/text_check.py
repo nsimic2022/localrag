@@ -105,7 +105,7 @@ def check_text(text: str, n_examples: int = 4) -> dict:
     lines = Counter(ln.strip() for ln in p.splitlines() if 3 <= len(ln.strip()) <= 60
                     and not ln.lstrip().startswith(("#", "|", "-", "*", "!", ">", "•")))
     for ln, n in lines.items():
-        if n >= 12 and WORD.search(ln) and not re.search(r"[=;{}()\[\]<>]|^\w+:", ln):
+        if n >= 20 and WORD.search(ln) and not re.search(r"[=;{}()\[\]<>]|^\w+:", ln):
             hit("repeated_line", f"{ln} (×{n})")
     for para in re.split(r"\n\s*\n", p):
         if len(para) > 6000 and not para.lstrip().startswith("|"):            # tables are long on purpose
@@ -115,7 +115,7 @@ def check_text(text: str, n_examples: int = 4) -> dict:
         if not re.fullmatch(r"(.)\1+|[-=_*#~.·•…—–|+<>/\\:;!?,()\[\]{}'\"`^%$&@→←↑↓]+", tok):   # rules, arrows, ascii art
             hit("garbage", tok)
     n = max(len(words), 1)
-    weight = {"repeated_line": 20, "long_paragraph": 20}
+    weight = {"repeated_line": 3, "long_paragraph": 20}
     score = sum(v * weight.get(k, 1) for k, v in cnt.items() if k not in INFO_ONLY) / n * 10000
     return {"words": len(words), "counts": cnt, "examples": dict(ex), "score": round(score, 1)}
 
@@ -146,7 +146,7 @@ def report(domain: str = "") -> str:
     bad = sum(1 for _, r in rows if r["score"] > 10)
     L = ["# Text quality of the converted books", "",
          f"{len(rows)} books{' in ' + domain if domain else ''} · 🟢 good {good} · 🟡 look at it {mid} · 🔴 bad {bad}", "",
-         "Score = problems per 10,000 words (left-over headers and merged paragraphs count ×20). "
+         "Score = problems per 10,000 words (left-over headers count ×3, merged paragraphs ×20). "
          "✔ = the next **Clean up existing Markdown** fixes it automatically. *info* = shown, not scored (often code names).", "",
          "## Problems in all books", "", "| Problem | Found | Books | Fixed by cleanup |", "|---|---|---|---|"]
     for k in CHECKS:
