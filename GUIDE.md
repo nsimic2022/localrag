@@ -544,13 +544,18 @@ built (the panel runs one job at a time).
 
 | Step | What happens |
 |---|---|
-| 1 Extract | Books newest first. Every chunk (~3,500 characters) → Qwen lists its knowledge items: command, option, function, syntax, setting, concept, procedure, tip, warning – each with a key (`ls -d`), a question, a short answer and an example. A chunk that is ≥70 % the same text as one already read is skipped (status *duplicate*). |
+| 1 Extract | Books newest first. Every chunk (~3,500 characters) is read **together with the related items already in the base**, like a person comparing a new book with their notes: same fact → only *confirmed* (+1 book), an extra detail → added to that item, otherwise a new item. Qwen lists its knowledge items: command, option, function, syntax, setting, concept, procedure, tip, warning – each with a key (`ls -d`), a question, a short answer and an example. A chunk that is ≥70 % the same text as one already read is skipped (status *duplicate*). |
 | 2 Merge | The same key from many books = one item. Different wording that adds something is merged by Qwen; newer books win; disagreements are flagged. Every item counts its books. |
+| Review | Qwen checks every merged item against its own knowledge of the tool (current versions). It only **flags** doubts (wrong / outdated / incomplete) with a suggested correction in `review.md` and ⚠ on the page – it never changes an item by itself. |
 | 3 Verify | Every example runs in a fresh container with no network: bash in `destileria-bash` (Ubuntu + sample files: `docs/`, `notes.txt`, `logs/app.log`, `data.csv` …; `<folder>`, `<file>` … are replaced by them), Python in `knowledge-code`. The real output is stored. Examples that need the network, systemd, an editor or unknown values are marked *not runnable here*. |
 | 4 Docs | Every command found in ≥ 2 books: its own `--help` (in the container) is compared with the items; useful options no book mentions are added, marked *from the documentation*. |
 | 5 Coverage | Every chunk has a status (*extracted*, *duplicate*, *no knowledge*, *error*). A random 5 % of the read chunks is checked again: "is everything from this text in the base?" – missing items are added; the result is a percentage. |
 | 6 Write | Topics are grouped into sections → `pages\NNN_topic.md` + `000_Index.md`; every item shows its books, ✅ when the example ran, ⚠ when outdated. `review.md` lists what needs your decision (books disagree, example does not run). |
 | 7 Cards | One card per item (question → answer + example as a picture + real output) and a "what does this print?" card for short verified examples → `Linux_destileria.apkg` (decks `Destileria::Linux::<section>`). Re-importing updates cards and keeps your review history. |
+
+**Roles and rules:** `destileria_rules.md` (next to the script) holds the rules for Qwen in four roles – EXTRACTOR,
+MERGER, REVIEWER, AUDITOR – plus general rules (one fact per item, never invent, newer wins, placeholders …).
+Edit the text to change how knowledge is chosen and written; the next run uses it.
 
 Files: `Documents\_Destileria\<domain>\` – `items.json` (the knowledge base), `ledger.jsonl` (status of every chunk),
 `coverage.json`, `pages\`, `review.md`, `_cards\`, `<domain>_destileria.apkg`.

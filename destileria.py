@@ -9,6 +9,8 @@ Unlike the encyclopedia (topic map → best 40 passages per topic), Destileria r
               the same text as an already read chunk are skipped – books repeat each other a lot.
   2 MERGE     the same item from many books → ONE item; new details/variants are merged in, newer books win,
               every item counts how many books confirm it.
+  + REVIEW    Qwen checks every merged item against its own knowledge – it only FLAGS doubts (with a suggested
+              correction) for review.md, it never changes an item by itself.
   3 VERIFY    every example is really run in a throw-away Docker container (bash: Ubuntu with sample files,
               python: the knowledge-code image) – the real output is stored.
   4 DOCS      for every command: its own `--help` (in the container) is compared with the items – options no
@@ -22,6 +24,10 @@ Unlike the encyclopedia (topic map → best 40 passages per topic), Destileria r
   py destileria.py --status Linux
   py destileria.py --step extract|merge|verify|docs|coverage|write|cards Linux     one step only
   py destileria.py --build-image          Docker image for bash examples (destileria-bash)
+
+Roles and rules for Qwen (EXTRACTOR, MERGER, REVIEWER, AUDITOR) are in destileria_rules.md – edit it to change
+how knowledge is chosen and written. The EXTRACTOR always sees what the base already has, so it only writes what is
+new: same fact → "confirmed" (+1 book), extra detail → added to that item, otherwise a new item.
 
 Everything is in Documents\\_Destileria\\<domain>\\ : items.json (the knowledge base), ledger.jsonl (status of every
 chunk), pages\\, _cards\\, Linux_destileria.apkg, review.md (what needs your decision), report.md.
@@ -66,6 +72,18 @@ DUP_SHARE = 0.7            # chunk counts as a duplicate when 70 % of its finger
 SKETCH = 64
 
 _lock = threading.RLock()
+RULES_FILE = MCP / "destileria_rules.md"
+
+
+def rules(role: str) -> str:
+    """General rules + the rules of one role, from destileria_rules.md (editable by the user)."""
+    try:
+        t = RULES_FILE.read_text(encoding="utf-8")
+    except Exception:
+        return ""
+    parts = dict((m.group(1).strip().upper(), m.group(2).strip())
+                 for m in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", t, re.S | re.M))
+    return (parts.get("RULES", "") + "\n\n" + parts.get(f"ROLE: {role.upper()}", "")).strip()
 
 
 def say(*a):
@@ -202,7 +220,10 @@ class DupIndex:
 # ===================================================================
 
 def _extract_system(domain: str) -> str:
-    return f"""You distil technical books about "{domain}" into atomic knowledge items for flash cards.
+    return f"""ROLE: EXTRACTOR for a knowledge base about "{domain}".
+{rules("EXTRACTOR")}
+
+You distil technical books about "{domain}" into atomic knowledge items for flash cards.
 From the TEXT list every piece of real, reusable knowledge it teaches:
 commands, their options, functions/methods, syntax, configuration settings, concepts, procedures, tips, warnings.
 
@@ -221,9 +242,59 @@ Rules:
   use <placeholders> like <folder>, <file>, <user> for values the reader chooses. null if the text has none.
 - outdated: true if the text itself says this is old/deprecated (then say what replaces it in the answer).
 - Skip: stories, marketing, the book's own setup, exercises without the answer, tables of contents.
+You also get ALREADY IN THE BASE: items with their key and current answer.
+- same knowledge already there → do not repeat it, put its key into "confirms"
+- adds a detail to an existing item → an item with "adds_to": "<that key>" and only the addition in "answer"
+- not there yet → a new item
 Answer ONLY with JSON: {{"items": [{{"key": "…", "kind": "…", "topic": "…", "question": "…", "answer": "…",
-"example": {{"lang": "…", "code": "…"}}, "outdated": false}}], "no_knowledge": false}}
-If the text teaches nothing reusable: {{"items": [], "no_knowledge": true}}"""
+"example": {{"lang": "…", "code": "…"}}, "outdated": false, "adds_to": null}}], "confirms": ["…"], "no_knowledge": false}}
+If the text teaches nothing reusable: {{"items": [], "confirms": [], "no_knowledge": true}}"""
+
+
+class KeyIndex:
+    """Word index of the items already in the base – to show the EXTRACTOR what it already has."""
+
+    def __init__(self, st: "State"):
+        self.st = st
+        self.inv: Dict[str, set] = defaultdict(set)
+        for k, it in st.items.items():
+            self.add(k, it)
+
+    def add(self, key: str, it: dict) -> None:
+        for w in _words(key + " " + it.get("question", "")):
+            if len(self.inv[w]) < 400:
+                self.inv[w].add(key)
+
+    def related(self, text: str, n: int = 80, chars: int = 7000) -> str:
+        cnt: Counter = Counter()
+        ws = _words(text)
+        with _lock:
+            for w in ws:
+                for k in self.inv.get(w, ()):
+                    cnt[k] += 1
+            out, size = [], 0
+            for k, _ in cnt.most_common(n * 3):
+                it = self.st.items.get(k)
+                if not it:
+                    continue
+                line = f"- {k}: {it['answer'][:160]}"
+                if size + len(line) > chars or len(out) >= n:
+                    break
+                out.append(line)
+                size += len(line)
+        return "\n".join(out) or "(nothing yet)"
+
+
+def confirm(st: "State", key: str, book: str, year: int, cid: str) -> bool:
+    """The same knowledge found in another book: only count the source."""
+    k = norm_key(key)
+    with _lock:
+        it = st.items.get(k)
+        if not it:
+            return False
+        if all(s["book"] != book for s in it["sources"]) and len(it["sources"]) < 400:
+            it["sources"].append({"book": book, "year": year, "chunk": cid})
+        return True
 
 
 def norm_key(k: str) -> str:
@@ -236,6 +307,8 @@ def _words(t: str) -> set:
 
 
 def add_item(st: State, it: dict, book: str, year: int, cid: str, origin: str = "books") -> Optional[str]:
+    if it.get("adds_to") and norm_key(it["adds_to"]) in st.items:
+        it = dict(it, key=it["adds_to"])          # an addition to an existing item → merged in the MERGE step
     key = norm_key(it.get("key"))
     q, a = str(it.get("question") or "").strip(), str(it.get("answer") or "").strip()
     if not key or not a:
@@ -286,7 +359,7 @@ def step_extract(st: State) -> None:
             sk = sketch(c["text"])
             done = st.ledger.get(c["id"])
             if done and done["status"] != "error":
-                if done["status"] in ("extracted", "no_knowledge"):
+                if done["status"] in ("extracted", "confirmed", "no_knowledge"):
                     dup.add(c["id"], sk)
                 continue
             d = dup.dup_of(sk)
@@ -300,14 +373,17 @@ def step_extract(st: State) -> None:
     print(file=sys.stderr)
     say(f"   {total} chunks · done in earlier runs {already} · repeated text skipped now {n_dup} · to read now: {len(todo)}")
     if not todo:
+        credit_duplicates(st)
         return
     system = _extract_system(domain)
+    kidx = KeyIndex(st)
     t0, n_ok, n_err, fails = time.time(), 0, 0, 0
     stop = False
 
     def work(c):
-        return c, K.llm_json(system, f"BOOK: {Path(c['book']).stem}\nSECTION: {c['heading']}\n\nTEXT:\n{c['text']}",
-                             max_tokens=6000)
+        have = kidx.related(c["text"])
+        return c, K.llm_json(system, f"ALREADY IN THE BASE (related items):\n{have}\n\nBOOK: {Path(c['book']).stem}\n"
+                                     f"SECTION: {c['heading']}\n\nTEXT:\n{c['text']}", max_tokens=6000)
 
     with ThreadPoolExecutor(PARALLEL) as ex:
         futs = {}
@@ -326,8 +402,13 @@ def step_extract(st: State) -> None:
                     _, data = f.result()
                     items = data.get("items", []) if isinstance(data, dict) else []
                     keys = [k for k in (add_item(st, x, c["book"], c["year"], c["id"]) for x in items if isinstance(x, dict)) if k]
-                    st.mark({"id": c["id"], "book": c["book"], "n": c["n"],
-                             "status": "extracted" if keys else "no_knowledge", "items": keys})
+                    for k in keys:
+                        kidx.add(k, st.items[k])
+                    conf = [k for k in (data.get("confirms", []) if isinstance(data, dict) else [])
+                            if isinstance(k, str) and confirm(st, k, c["book"], c["year"], c["id"])]
+                    status = "extracted" if keys else ("confirmed" if conf else "no_knowledge")
+                    st.mark({"id": c["id"], "book": c["book"], "n": c["n"], "status": status, "items": keys,
+                             "confirms": [norm_key(k) for k in conf]})
                     st.save()
                     n_ok += 1
                     fails = 0
@@ -347,15 +428,37 @@ def step_extract(st: State) -> None:
                 submit_next()
                 break
     print(file=sys.stderr)
+    credit_duplicates(st)
     st.save(True)
     say(f"   ✅ extract: {n_ok} chunks read, {n_err} errors (they are retried next run) · {len(st.items)} items")
+
+
+def credit_duplicates(st: State) -> None:
+    """Text that repeats an already read part in ANOTHER book confirms the same items (+1 book each)."""
+    n = 0
+    for r in list(st.ledger.values()):
+        if r["status"] != "duplicate" or r.get("credited"):
+            continue
+        src = st.ledger.get(r.get("dup_of", ""))
+        if not src or src["status"] not in ("extracted", "confirmed"):
+            continue
+        year = K.book_meta(str(DOCS / r["book"]))["year"]
+        for k in list(src.get("items", [])) + list(src.get("confirms", [])):
+            if confirm(st, k, r["book"], year, r["id"]):
+                n += 1
+        st.mark(dict(r, credited=True))
+    if n:
+        say(f"   +{n} confirmations from repeated text in other books")
 
 
 # ===================================================================
 #  2 MERGE – variants of the same item -> one exact answer
 # ===================================================================
 
-MERGE_SYSTEM = f"""You merge several descriptions of ONE knowledge item (from different books) into one flash card.
+MERGE_SYSTEM = f"""ROLE: MERGER.
+{rules("MERGER")}
+
+You merge several descriptions of ONE knowledge item (from different books) into one flash card.
 Keep every real detail that any description adds (extra option meaning, limitation, variant), drop repetition.
 If descriptions disagree, the NEWER book (higher year) wins; if it is a real conflict, describe it in "conflict".
 Answer in {LANGUAGE}, max 70 words, exact and practical. Code/command names unchanged.
@@ -398,6 +501,60 @@ def step_merge(st: State) -> None:
     print(file=sys.stderr)
     st.save(True)
     say(f"   ✅ merged {done} items")
+
+
+# ===================================================================
+#  REVIEW – Qwen checks every item against its own knowledge (flags, never rewrites)
+# ===================================================================
+
+REVIEW_SYSTEM = f"""ROLE: REVIEWER.
+{rules("REVIEWER")}
+
+Answer ONLY with JSON: {{"checks": [{{"key": "…", "verdict": "ok|wrong|outdated|incomplete|unsure",
+"problem": "…", "correction": "…"}}]}}  (one entry per item; problem/correction empty when ok)"""
+
+
+def _item_sig(it: dict) -> str:
+    return hashlib.sha1((it["answer"] + "|".join(e["code"] for e in it["examples"][:2])).encode()).hexdigest()[:12]
+
+
+def step_review(st: State) -> None:
+    todo = [it for it in st.items.values() if it.get("review", {}).get("sig") != _item_sig(it)]
+    say(f"🧐 review: {len(todo)} items to check against the model's own knowledge (it flags, it does not rewrite)")
+    if not todo:
+        return
+    batches = [todo[i:i + 15] for i in range(0, len(todo), 15)]
+
+    def work(b):
+        txt = "\n\n".join(f"KEY: {it['key']}\nQ: {it['question']}\nA: {it['answer']}"
+                           + (f"\nEXAMPLE ({it['examples'][0].get('lang', '')}):\n{it['examples'][0]['code']}" if it["examples"] else "")
+                           for it in b)
+        return b, K.llm_json(REVIEW_SYSTEM, f"DOMAIN: {st.domain}\n\nITEMS:\n{txt}", max_tokens=5000)
+    t0, n, bad = time.time(), 0, 0
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        for f in as_completed([ex.submit(work, b) for b in batches]):
+            with contextlib.suppress(Exception):
+                b, data = f.result()
+                res = {norm_key(c.get("key")): c for c in (data.get("checks", []) if isinstance(data, dict) else [])
+                       if isinstance(c, dict)}
+                with _lock:
+                    for it in b:
+                        c = res.get(it["key"])
+                        if not c:
+                            continue
+                        v = str(c.get("verdict", "unsure")).lower()
+                        it["review"] = {"sig": _item_sig(it), "verdict": v, "problem": str(c.get("problem", ""))[:400],
+                                        "correction": str(c.get("correction", ""))[:600]}
+                        it["flags"] = [x for x in it["flags"] if x != "doubt"]
+                        if v in ("wrong", "outdated", "incomplete"):
+                            it["flags"].append("doubt")
+                            bad += 1
+                st.save()
+            n += 1
+            status_line(f"[{n}/{len(batches)}] review · doubts {bad} · {n * 15 / max(time.time() - t0, 1) * 60:.0f} items/min")
+    print(file=sys.stderr)
+    st.save(True)
+    say(f"   ✅ review: {bad} items the model doubts → review.md (with its correction)")
 
 
 # ===================================================================
@@ -604,7 +761,10 @@ def step_docs(st: State) -> None:
 #  5 COVERAGE – ledger + random audit
 # ===================================================================
 
-AUDIT_SYSTEM = f"""You check a knowledge base for completeness. You get a TEXT from a book and the KEYS of knowledge items
+AUDIT_SYSTEM = f"""ROLE: AUDITOR.
+{rules("AUDITOR")}
+
+You check a knowledge base for completeness. You get a TEXT from a book and the KEYS of knowledge items
 already in the base. List ONLY real, reusable knowledge from the TEXT that is NOT covered by those items
 (same format as the base). If everything is covered, return an empty list.
 Answer ONLY with JSON: {{"items": [{{"key": "…", "kind": "…", "topic": "…", "question": "…", "answer": "… ({LANGUAGE})",
@@ -749,6 +909,8 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
                 run = _best_run(it)
                 if run:
                     badge.append("✅ example ran")
+                if "doubt" in it["flags"]:
+                    badge.append(f"⚠ check: {it.get('review', {}).get('problem', '')[:120]}")
                 L += [f"### `{it['key']}`", "", f"**{it['question']}**", "", it["answer"], ""]
                 if it.get("outdated_note"):
                     L += [f"> ⚠ {it['outdated_note']}", ""]
@@ -770,9 +932,16 @@ def review(st: State) -> None:
     conf = [it for it in st.items.values() if "conflict" in it["flags"]]
     err = [it for it in st.items.values() if it["verify"] and all(v["status"] == "error" for v in it["verify"])]
     single = [it for it in st.items.values() if it["origin"] == "books" and len({s["book"] for s in it["sources"]}) == 1]
+    doubt = [it for it in st.items.values() if "doubt" in it["flags"]]
     L = [f"# {st.domain} – needs your decision", "",
+         f"- The model doubts the item: **{len(doubt)}**",
          f"- Books disagree: **{len(conf)}**", f"- Example does not run: **{len(err)}**",
-         f"- From one book only (kept, just less confirmed): {len(single)}", "", "## Books disagree", ""]
+         f"- From one book only (kept, just less confirmed): {len(single)}", "", "## The model doubts", ""]
+    for it in doubt[:800]:
+        r = it.get("review", {})
+        L += [f"- `{it['key']}` – **{r.get('verdict')}**: {r.get('problem', '')}  ",
+              f"  answer now: {it['answer'][:200]}  ", f"  suggested: {r.get('correction', '')[:300]}"]
+    L += ["", "## Books disagree", ""]
     L += [f"- `{it['key']}` – {it.get('conflict', '')}" for it in conf[:500]]
     L += ["", "## Example does not run", ""]
     for it in err[:500]:
@@ -830,7 +999,8 @@ def status(domain: str) -> str:
     ver = Counter(v["status"] for it in its for v in it["verify"])
     cov = json.loads((st.dir / "coverage.json").read_text(encoding="utf-8")) if (st.dir / "coverage.json").exists() else {}
     return (f"🍶 {domain}: {len(st.ledger)}/{total} chunks have a status ({100 * len(st.ledger) / max(total, 1):.0f}%) · "
-            f"read {c['extracted']} · duplicates {c['duplicate']} · no knowledge {c['no_knowledge']} · errors {c['error']}\n"
+            f"new knowledge {c['extracted']} · only confirmed {c['confirmed']} · repeated text {c['duplicate']} · "
+            f"no knowledge {c['no_knowledge']} · errors {c['error']}\n"
             f"   items: {len(st.items)} · from documentation {sum(1 for i in its if i['origin'] == 'docs')} · "
             f"examples ran ok {ver['ok']} / error {ver['error']} / not runnable {ver['skipped']}\n"
             f"   audit: {cov.get('audit_complete_pct', '–')}% of checked chunks fully covered · "
@@ -845,7 +1015,7 @@ def build_image() -> str:
     return "✅ image destileria-bash built" if r.returncode == 0 else "❌ docker build failed (see above)"
 
 
-STEPS = ["extract", "merge", "verify", "docs", "coverage", "write", "cards"]
+STEPS = ["extract", "merge", "review", "verify", "docs", "coverage", "write", "cards"]
 
 
 def run(domain: str, only: str = "") -> None:
@@ -870,6 +1040,8 @@ def _run_steps(st: State, domain: str, only: str) -> None:
             step_extract(st)
         elif s == "merge":
             step_merge(st)
+        elif s == "review":
+            step_review(st)
         elif s == "verify":
             step_verify(st)
         elif s == "docs":
@@ -879,6 +1051,7 @@ def _run_steps(st: State, domain: str, only: str) -> None:
         elif s == "coverage":
             step_coverage(st)
             step_merge(st)
+            step_review(st)
         elif s == "write":
             mp = step_write(st)
         elif s == "cards":
