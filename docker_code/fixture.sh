@@ -17,3 +17,16 @@ tar -czf backup.tar.gz docs 2>/dev/null
 touch -d '2026-01-01 12:00' notes.txt file1.txt file2.txt data.csv 2>/dev/null
 id demo >/dev/null 2>&1 || useradd -m demo 2>/dev/null
 true
+# a git repository in /work: commits, branches main/feature/hotfix, tag v1.0, remote origin (/srv/remote.git)
+if command -v git >/dev/null 2>&1; then
+  git config --global user.name "Demo User"; git config --global user.email demo@example.com
+  git config --global init.defaultBranch main; git config --global advice.detachedHead false
+  git init -q --bare /srv/remote.git
+  cd /work && git init -q && git add -A && git commit -qm "first commit" && git tag v1.0
+  echo "more" >> notes.txt && git commit -qam "second commit"
+  echo "third" >> notes.txt && git commit -qam "third commit"
+  git switch -qc feature && echo "feature work" > feature.txt && git add feature.txt && git commit -qm "feature work"
+  git switch -q main && git branch hotfix
+  git remote add origin /srv/remote.git && git push -q -u origin main feature 2>/dev/null
+fi
+true

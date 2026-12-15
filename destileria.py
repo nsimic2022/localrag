@@ -566,7 +566,12 @@ _PLACE = {"folder": "docs", "dir": "docs", "directory": "docs", "path": "docs", 
           "dest": "copy.txt", "target": "copy.txt", "pattern": "ERROR", "text": "hello", "string": "hello",
           "user": "root", "username": "root", "group": "root", "n": "5", "number": "5", "num": "5", "pid": "1",
           "archive": "backup.tar.gz", "logfile": "logs/app.log", "log": "logs/app.log", "script": "script.sh",
-          "name": "demo", "newname": "renamed.txt", "word": "ERROR", "csv": "data.csv", "file.txt": "notes.txt"}
+          "name": "demo", "newname": "renamed.txt", "word": "ERROR", "csv": "data.csv", "file.txt": "notes.txt",
+          # git sample repository in /work (see fixture.sh)
+          "url": "/srv/remote.git", "repo_url": "/srv/remote.git", "remote_url": "/srv/remote.git", "copied_url": "/srv/remote.git",
+          "remote": "origin", "branch": "feature", "branch_name": "feature", "new_branch": "newbranch", "commit": "HEAD~1",
+          "commit_hash": "HEAD~1", "hash": "HEAD~1", "tag": "v1.0", "file_name": "notes.txt", "message": "my change",
+          "email": "demo@example.com", "repo_name": "origin"}
 _BASH_LANGS = {"bash", "sh", "shell", "console", "zsh", "terminal"}
 
 
@@ -595,7 +600,20 @@ def _fill_placeholders(code: str) -> Tuple[Optional[str], List[str]]:
     return (None if unknown else out), unknown
 
 
-def run_bash(code: str) -> Tuple[str, str]:
+TESTER_SYSTEM = f"""ROLE: TESTER.
+{rules("TESTER")}
+
+Answer ONLY with JSON: {{"case": "needs_setup" | "example_wrong",
+"setup": "shell commands run BEFORE the example (needs_setup)", "values": {{"<placeholder>": "value"}},
+"problem": "what is wrong (example_wrong)", "fixed": "corrected example (example_wrong)"}}"""
+
+
+def run_bash(code: str, setup: str = "", values: Optional[dict] = None) -> Tuple[str, str]:
+    if values:
+        for k, v in values.items():
+            code = code.replace(k if k.startswith("<") else f"<{k}>", str(v))
+    if setup:
+        code = f"{{ {setup.strip()} ; }} >/dev/null 2>&1\n{code}"
     code = "\n".join(l[2:] if l.startswith("$ ") else l for l in code.splitlines() if not re.match(r"^\s*#\s*output", l, re.I))
     if re.search(r"\b(curl|wget|ssh|scp|ping|apt(-get)?\s+install|yum|dnf|pip install|git clone|nc |telnet)\b", code):
         return "skipped", "needs the network (the container has none)"
@@ -676,13 +694,36 @@ def step_verify(st: State) -> None:
 
     def work(job):
         it, ex, h, lang = job
-        return job, (run_bash(ex["code"]) if lang in _BASH_LANGS else run_python(ex["code"]))
+        stt, out = run_bash(ex["code"]) if lang in _BASH_LANGS else run_python(ex["code"])
+        if stt == "error" and lang in _BASH_LANGS:
+            # TESTER: does the example only need a prepared state, or is it wrong?
+            with contextlib.suppress(Exception):
+                t = K.llm_json(TESTER_SYSTEM, f"ITEM: {it['key']}\nEXAMPLE:\n{ex['code']}\n\nOUTPUT/ERROR:\n{out[-1200:]}",
+                               max_tokens=1500)
+                if t.get("case") == "needs_setup" and (t.get("setup") or t.get("values")):
+                    s2, o2 = run_bash(ex["code"], str(t.get("setup") or ""), t.get("values") or {})
+                    if s2 == "ok":
+                        return job, ("ok", o2, {"setup": t.get("setup", ""), "values": t.get("values") or {}})
+                elif t.get("case") == "example_wrong":
+                    fixed = str(t.get("fixed") or "")
+                    s2, o2 = run_bash(fixed) if fixed else ("error", "")
+                    return job, ("error", out, {"problem": t.get("problem", ""), "fixed": fixed if s2 == "ok" else "",
+                                                "fixed_output": o2 if s2 == "ok" else ""})
+        return job, (stt, out, {})
     with ThreadPoolExecutor(min(4, PARALLEL)) as pool:
         for n, f in enumerate(as_completed([pool.submit(work, j) for j in todo]), 1):
             with contextlib.suppress(Exception):
-                (it, ex, h, lang), (stt, out) = f.result()
+                (it, ex, h, lang), (stt, out, extra) = f.result()
                 with _lock:
-                    it["verify"].append({"h": h, "code": ex["code"], "lang": lang, "status": stt, "output": out})
+                    it["verify"].append(dict({"h": h, "code": ex["code"], "lang": lang, "status": stt, "output": out}, **extra))
+                    if extra.get("fixed"):
+                        # the book's example is wrong and the corrected one runs: use the corrected one, keep a note
+                        it["examples"].insert(0, {"lang": lang, "code": extra["fixed"]})
+                        it["verify"].append({"h": hashlib.sha1((lang + extra["fixed"]).encode()).hexdigest()[:12],
+                                             "code": extra["fixed"], "lang": lang, "status": "ok", "output": extra["fixed_output"]})
+                        it["book_error"] = f"{ex['code']}  →  {extra.get('problem', '')}"
+                        if "book_error" not in it["flags"]:
+                            it["flags"].append("book_error")
                     done[stt] += 1
                 st.save()
             status_line(f"[{n}/{len(todo)}] verify · ok {done['ok']} · error {done['error']} · skipped {done['skipped']} · "
@@ -916,8 +957,12 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
                     L += [f"> ⚠ {it['outdated_note']}", ""]
                 for ex in it["examples"][:2]:
                     L += [f"```{ex.get('lang') or ''}", ex["code"].rstrip(), "```", ""]
+                if run and run.get("setup"):
+                    L += [f"<sub>tested after: `{run['setup'].strip()[:150]}`</sub>", ""]
                 if run and run["output"].strip():
                     L += ["Output:", "", "```text", "\n".join(run["output"].splitlines()[:15]), "```", ""]
+                if it.get("book_error"):
+                    L += [f"> ✏ corrected – a book had: {it['book_error'][:200]}", ""]
                 L += [f"<sub>{' · '.join(badge)}</sub>", ""]
             _atomic_write(pages / fn, "\n".join(L))
             index.append(f"- [{top}](pages/{fn}) – {len(its)}")
@@ -930,7 +975,8 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
 
 def review(st: State) -> None:
     conf = [it for it in st.items.values() if "conflict" in it["flags"]]
-    err = [it for it in st.items.values() if it["verify"] and all(v["status"] == "error" for v in it["verify"])]
+    err = [it for it in st.items.values() if it["verify"] and not any(v["status"] == "ok" for v in it["verify"])
+           and any(v["status"] == "error" for v in it["verify"])]
     single = [it for it in st.items.values() if it["origin"] == "books" and len({s["book"] for s in it["sources"]}) == 1]
     doubt = [it for it in st.items.values() if "doubt" in it["flags"]]
     L = [f"# {st.domain} – needs your decision", "",
@@ -943,6 +989,9 @@ def review(st: State) -> None:
               f"  answer now: {it['answer'][:200]}  ", f"  suggested: {r.get('correction', '')[:300]}"]
     L += ["", "## Books disagree", ""]
     L += [f"- `{it['key']}` – {it.get('conflict', '')}" for it in conf[:500]]
+    fixed = [it for it in st.items.values() if it.get("book_error")]
+    L += ["", "## Wrong in a book – corrected automatically (the corrected example runs)", ""]
+    L += [f"- `{it['key']}` – {it['book_error'][:220]}" for it in fixed[:500]]
     L += ["", "## Example does not run", ""]
     for it in err[:500]:
         v = it["verify"][-1]

@@ -1,7 +1,15 @@
 # Destileria – roles and rules for Qwen
 
 This file is read by `destileria.py` on every run. You can edit the text under each heading
-(keep the headings `## RULES`, `## ROLE: EXTRACTOR`, `## ROLE: MERGER`, `## ROLE: REVIEWER`, `## ROLE: AUDITOR`).
+(keep the headings `## RULES`, `## ROLE: EXTRACTOR`, `## ROLE: MERGER`, `## ROLE: REVIEWER`, `## ROLE: TESTER`, `## ROLE: TESTER
+An example failed when it was run in a clean sandbox (sample files: docs/, notes.txt, logs/app.log, data.csv; for git
+a repository with a few commits, branches `main`, `feature`, `hotfix`, a tag `v1.0` and a remote `origin`).
+Decide which of two cases it is:
+- The example needs a STATE first (a staged change, a stash, a conflict, a missing branch …): write the shortest
+  setup commands that create that state, and values for placeholders if needed. The example itself stays unchanged.
+- The example itself is WRONG (typo, wrong option, removed command): say what is wrong and give the corrected example.
+
+## ROLE: AUDITOR`).
 The JSON answer formats are added by the script – do not put them here.
 
 ## RULES
@@ -39,6 +47,14 @@ You check finished items against your own knowledge of the tool/language (curren
 You do NOT rewrite items. For each item say whether it is correct. If something is wrong, outdated, incomplete in
 a way that misleads, or the example would not work: say what and give the correction. If unsure, say "unsure".
 Be strict but fair: different wording of a correct fact is correct.
+
+## ROLE: TESTER
+An example failed when it was run in a clean sandbox (sample files: docs/, notes.txt, logs/app.log, data.csv; for git
+a repository with a few commits, branches `main`, `feature`, `hotfix`, a tag `v1.0` and a remote `origin`).
+Decide which of two cases it is:
+- The example needs a STATE first (a staged change, a stash, a conflict, a missing branch …): write the shortest
+  setup commands that create that state, and values for placeholders if needed. The example itself stays unchanged.
+- The example itself is WRONG (typo, wrong option, removed command): say what is wrong and give the corrected example.
 
 ## ROLE: AUDITOR
 You check completeness: given a text from a book and the items extracted from it, list only knowledge from the
