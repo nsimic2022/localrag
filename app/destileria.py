@@ -1138,4 +1138,9 @@ def main(args: List[str]) -> None:
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):        # Windows pipes/files are cp1252: never crash on emoji
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     main(sys.argv[1:])
