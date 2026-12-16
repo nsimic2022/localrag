@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>__TITLE__ – mind map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<style>
+ html,body{margin:0;height:100%;font:500 15px/1.4 system-ui,Segoe UI,Roboto,sans-serif;color:#000;background:#fff}
+ header{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:2px solid #b8bec9;flex-wrap:wrap}
+ header h1{font-size:18px;margin:0 8px 0 0}
+ input,select,button{font:inherit;color:#000;padding:5px 8px;border:1.5px solid #6b7280;border-radius:6px;background:#fff}
+ button{cursor:pointer;background:#1747b8;color:#fff;border-color:#1747b8}
+ #crumbs a{color:#1747b8;cursor:pointer;text-decoration:underline;margin-right:4px}
+ #main{display:flex;height:calc(100% - 56px)}
+ #chart{flex:1;min-width:0}
+ #side{width:380px;border-left:2px solid #b8bec9;padding:12px 14px;overflow:auto}
+ #side h2{font-size:17px;margin:0 0 6px} #side .k{font-family:Consolas,monospace;background:#eef1f6;padding:1px 5px;border-radius:4px}
+ #side pre{background:#0f1420;color:#fff;padding:8px;border-radius:6px;white-space:pre-wrap;font:13.5px/1.4 Consolas,monospace}
+ #side .lbl{font-weight:700;margin-top:10px} .legend span{display:inline-block;margin-right:10px}
+ .dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+ #msg{padding:30px;font-size:17px}
+</style></head><body>
+<header><h1>🧠 __TITLE__</h1>
+ <input id="q" placeholder="find: ls, rsi, squat …" size="22"><button id="go">Center</button>
+ <select id="view"><option value="all">Whole domain</option></select>
+ <span id="crumbs"></span><span class="legend" id="legend"></span></header>
+<div id="main"><div id="chart"></div><div id="side"><p>Click a branch to put it in the center. Click a box to read it here.
+ Scroll to zoom, drag to move.</p></div></div>
+<script>
+const D = __DATA__;
+const KIND_COL = {}; const PAL=['#1747b8','#b42318','#067647','#7a2e9e','#b54708','#0e7490','#9d174d','#3f6212','#1f2937','#a16207','#4338ca','#be123c'];
+D.kinds.forEach((k,i)=>KIND_COL[k]=PAL[i%PAL.length]);
+const IT = {}; D.items.forEach(x=>IT[x.k]=x);
+const cut=(s,n)=>s&&s.length>n?s.slice(0,n-1)+'…':(s||'');
+const esc=s=>String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+// item children: items that are part of it, or whose key extends it ("ls -l" under "ls")
+const KIDS={}; D.items.forEach(x=>{ let p=x.parent; if(p&&IT[p]&&p!==x.k){(KIDS[p]=KIDS[p]||[]).push(x.k);} });
+function detailNodes(x){
+  const n=[];
+  n.push({name:'💡 '+cut(x.a,70),full:x.a,role:'Answer',itemStyle:{color:'#067647'}});
+  if(x.e) n.push({name:'🧪 '+cut(x.e.split('\n')[0],60),full:x.e,role:'Example',code:1,itemStyle:{color:'#0e7490'}});
+  (x.v||[]).forEach(v=>n.push({name:'➕ '+cut(v,60),full:v,role:'Added by another book',itemStyle:{color:'#7a2e9e'}}));
+  if(x.o) n.push({name:'⚠ '+cut(x.o,60),full:x.o,role:'Outdated',itemStyle:{color:'#b42318'}});
+  (x.l||[]).forEach(l=>n.push({name:'🔗 '+l.t.replace('_',' ')+': '+cut(l.to,40),full:l.to,role:'Link',goto:l.to,itemStyle:{color:'#6b7280'}}));
+  return n;
+}
+function itemNode(k,depth){
+  const x=IT[k]; if(!x) return {name:k};
+  const kids=(KIDS[k]||[]).map(c=>itemNode(c,depth+1));
+  return {name:cut(x.k,46),item:k,itemStyle:{color:KIND_COL[x.kind]||'#1f2937'},symbolSize:depth===0?22:14,
+          label:depth===0?{fontSize:20,fontWeight:700,borderWidth:2.5}:undefined,
+          children: depth>2? [] : kids.concat(detailNodes(x)), collapsed: depth>=2};
+}
+function topicNode(t){
+  const roots=D.items.filter(x=>x.t===t && !(x.parent&&IT[x.parent]&&IT[x.parent].t===t));
+  return {name:'📘 '+t,topic:t,itemStyle:{color:'#000'},children:roots.map(x=>itemNode(x.k,1)),collapsed:false};
+}
+function domainTree(){
+  return {name:D.domain,itemStyle:{color:'#000'},children:D.sections.map(s=>({name:'📂 '+s.name,section:s.name,itemStyle:{color:'#1747b8'},
+      collapsed:false,children:s.topics.map(t=>({name:'📘 '+t,topic:t,itemStyle:{color:'#000'},collapsed:true,children:[]}))}))};
+}
+let chart=null, stack=[];
+function show(tree,label){
+  stack.push({tree,label}); crumbs(); draw(tree);
+}
+function crumbs(){
+  $('crumbs').innerHTML=stack.map((s,i)=>`<a data-i="${i}">${esc(cut(s.label,30))}</a>`).join(' › ');
+  $('crumbs').querySelectorAll('a').forEach(a=>a.onclick=()=>{stack=stack.slice(0,+a.dataset.i+1);draw(stack[stack.length-1].tree);crumbs();});
+}
+function draw(tree){
+  chart.setOption({tooltip:{trigger:'item',triggerOn:'mousemove',formatter:p=>esc(p.data.full||p.data.name)},
+    series:[{type:'tree',layout:'radial',data:[tree],symbol:'circle',symbolSize:13,roam:true,initialTreeDepth:3,
+      expandAndCollapse:true,animationDuration:350,
+      label:{rotate:0,fontSize:14,color:'#000',fontWeight:600,backgroundColor:'#fff',borderColor:'#6b7280',borderWidth:1.2,
+             borderRadius:5,padding:[3,6],position:'right',distance:6},
+      leaves:{label:{rotate:0,fontSize:13.5,fontWeight:500,position:'right'}},
+      lineStyle:{color:'#6b7280',width:1.6,curveness:0.35}}]},true);
+}
+function side(d){
+  let h='';
+  if(d.item){const x=IT[d.item];
+    h=`<h2><span class="k">${esc(x.k)}</span></h2><div>${esc(x.kind)} · ${esc(x.t)} · ${x.b} book${x.b==1?'':'s'}</div>
+      <div class="lbl">Question</div><div>${esc(x.q)}</div><div class="lbl">Answer</div><div>${esc(x.a)}</div>`
+      +(x.e?`<div class="lbl">Example</div><pre>${esc(x.e)}</pre>`:'')
+      +((x.v||[]).length?`<div class="lbl">Added by other books</div>`+x.v.map(v=>`<div>• ${esc(v)}</div>`).join(''):'')
+      +(x.o?`<div class="lbl">⚠ Outdated</div><div>${esc(x.o)}</div>`:'')
+      +((x.l||[]).length?`<div class="lbl">Links</div>`+x.l.map(l=>`<div>${esc(l.t.replace('_',' '))}: <a href="#" data-go="${esc(l.to)}">${esc(l.to)}</a></div>`).join(''):'')
+      +`<p><button data-center="${esc(x.k)}">Put in the center</button></p>`;
+  } else if(d.full){h=`<div class="lbl">${esc(d.role||'')}</div>`+(d.code?`<pre>${esc(d.full)}</pre>`:`<div>${esc(d.full)}</div>`);}
+  if(h){$('side').innerHTML=h;
+    $('side').querySelectorAll('[data-go],[data-center]').forEach(a=>a.onclick=e=>{e.preventDefault();center(a.dataset.go||a.dataset.center);});}
+}
+function center(k){ if(IT[k]) show(Object.assign(itemNode(k,0),{collapsed:false}),k); }
+function find(q){
+  q=q.trim().toLowerCase(); if(!q) return;
+  const hit=D.items.find(x=>x.k.toLowerCase()===q)||D.items.find(x=>x.k.toLowerCase().endsWith(' '+q)||x.k.toLowerCase().endsWith(': '+q))
+         ||D.items.find(x=>x.k.toLowerCase().includes(q));
+  if(hit) center(hit.k); else {const t=D.topics.find(t=>t.toLowerCase().includes(q)); if(t) show(topicNode(t),t); else alert('Not found: '+q);}
+}
+const $=id=>document.getElementById(id);
+if(typeof echarts==='undefined'){document.getElementById('main').innerHTML='<div id="msg">The drawing library could not be loaded (no internet?). The knowledge itself is in the pages (000_Index.md).</div>';}
+else{
+  chart=echarts.init($('chart')); window.onresize=()=>chart.resize();
+  D.sections.forEach(s=>{const g=document.createElement('optgroup');g.label=s.name;s.topics.forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;g.appendChild(o);});$('view').appendChild(g);});
+  $('legend').innerHTML=D.kinds.map(k=>`<span><i class="dot" style="background:${KIND_COL[k]}"></i>${esc(k)}</span>`).join('');
+  $('view').onchange=e=>{stack=[];const v=e.target.value; if(v==='all') show(domainTree(),D.domain); else {show(domainTree(),D.domain);show(topicNode(v),v);}};
+  $('go').onclick=()=>find($('q').value); $('q').onkeydown=e=>{if(e.key==='Enter')find($('q').value);};
+  chart.on('click',p=>{const d=p.data; side(d);
+    if(d.topic && !d.item && stack.length && stack[stack.length-1].tree.topic!==d.topic && (d.children||[]).length===0) show(topicNode(d.topic),d.topic);
+    else if(d.item && p.event && p.event.event && p.event.event.detail===2) center(d.item);
+    else if(d.goto) center(d.goto);});
+  chart.on('dblclick',p=>{if(p.data.item) center(p.data.item);});
+  const start=new URLSearchParams(location.search).get('focus');
+  show(domainTree(),D.domain); if(start) find(start);
+}
+</script></body></html>

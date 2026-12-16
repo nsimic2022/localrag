@@ -24,9 +24,14 @@ Unlike the encyclopedia (topic map → best 40 passages per topic), Destileria r
   py destileria.py --run Linux            all steps; resumable – Ctrl+C any time, the next run continues
   py destileria.py --status Linux
   py destileria.py --step extract|merge|review|verify|docs|coverage|links|write|cards Linux     one step only
+  py destileria.py --run Forex --books 1         the NEXT book only → review → wait for your decision
+  py destileria.py --approve Forex               the batch is good: go on (its items go into the cards)
+  py destileria.py --undo Forex                  take the batch back (then change profile/rules and run it again)
   py destileria.py --run Forex --sample 200      try it: read only 200 new chunks, then all other steps
   py destileria.py --run Forex --profile trading  choose the profile (remembered for the domain)
   py destileria.py --profiles             list profiles and which domain uses which
+  py destileria.py --new-domain Medicine --new-profile   a new knowledge area: folders + a profile drafted by the LLM
+  py destileria.py --new-domain History --profile general   … or with an existing profile
   py destileria.py --build-image          Docker image for bash examples (destileria-bash)
 
 PROFILES (app\\profiles\\*.md): one per kind of domain – tech, trading, fitness, philosophy, psychology, general.
@@ -85,6 +90,7 @@ CARD_RULES_FILE = MCP / "card_rules.md"            # flash cards: knowledge base
 PROFILES_DIR = MCP / "profiles"
 PROFILE_ORDER = ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
 SAMPLE = 0                 # --sample N: read only N new chunks in this run (a quick trial)
+BOOKS_LIMIT = 0            # --books N: read only the next N books in this run (a batch you review before going on)
 GLEAN = os.environ.get("DISTILL_GLEAN", "1") != "0"     # second look at every chunk: "what did you miss?"
 KIND_ALIASES = {"psych": "psychology", "definition": "term", "formula": "calculation", "calc": "calculation",
                 "stat": "concept", "statistic": "concept", "data": "concept", "tool": "concept", "example": "concept",
@@ -472,6 +478,7 @@ def step_extract(st: State) -> None:
     todo: List[dict] = []
     total, n_dup = 0, 0
     already = sum(1 for r in st.ledger.values() if r["status"] != "error")
+    this_run = set(batch_books(st))
     for bi, p in enumerate(bl, 1):
         status_line(f"[{bi}/{len(bl)}] reading {p.name}")
         meta = K.book_meta(str(p))
@@ -483,6 +490,8 @@ def step_extract(st: State) -> None:
                 if done["status"] in ("extracted", "confirmed", "no_knowledge"):
                     dup.add(c["id"], sk)
                 continue
+            if this_run and c["book"] not in this_run:
+                continue                    # a later batch reads this book
             d = dup.dup_of(sk)
             if d:
                 st.mark({"id": c["id"], "book": c["book"], "n": c["n"], "status": "duplicate", "dup_of": d})
@@ -1224,6 +1233,65 @@ def write_map(st: State, order: List[Tuple[str, str]], files: Dict[Tuple[str, st
     _atomic_write(st.dir / "map.md", "\n".join(L))
 
 
+def _parents(items: Dict[str, dict]) -> Dict[str, str]:
+    """For the mind map: an item hangs under the item it is part of ("ls -l" under "ls", a strategy rule under its
+    strategy). From part_of links, else from the key ("ls -l" starts with "ls ")."""
+    par: Dict[str, str] = {}
+    keys = set(items)
+    for k, it in items.items():
+        p = next((lk["to"] for lk in it.get("links", []) if lk["type"] == "part_of" and lk["to"] in keys), "")
+        if not p:
+            parts = k.split(" ")
+            for n in range(len(parts) - 1, 0, -1):
+                cand = " ".join(parts[:n])
+                if cand in keys and cand != k:
+                    p = cand
+                    break
+        if p:
+            par[k] = p
+    for k in list(par):                                    # no loops
+        seen, x = {k}, par.get(k)
+        while x:
+            if x in seen:
+                par.pop(k, None)
+                break
+            seen.add(x)
+            x = par.get(x)
+    return par
+
+
+def write_mindmap(st: State, order: List[Tuple[str, str]], mp) -> Optional[Path]:
+    """mindmap.html – the distilled knowledge as a radial mind map: domain → sections → topics → items → options →
+    answer / example / additions. Opens in the browser (panel: step 5 → Mind map)."""
+    tpl = MCP / "templates" / "mindmap.html"
+    if not tpl.exists():
+        return None
+    its = {k: it for k, it in st.items.items() if "off_topic" not in it["flags"]}
+    par = _parents(its)
+    secs: List[dict] = []
+    for sec, top in order:
+        if not secs or secs[-1]["name"] != sec:
+            found = next((x for x in secs if x["name"] == sec), None)
+            if not found:
+                secs.append({"name": sec, "topics": []})
+                found = secs[-1]
+            found["topics"].append(top)
+        else:
+            secs[-1]["topics"].append(top)
+    data = {"domain": st.domain, "kinds": P["kinds"], "sections": secs, "topics": [t for _, t in order], "items": [
+        {"k": k, "kind": it["kind"], "t": mp.get(it["topic"], ("Other", it["topic"]))[1], "q": it["question"][:300],
+         "a": it["answer"][:600], "e": (it["examples"][0]["code"][:900] if it["examples"] else ""),
+         "v": [v["answer"][:300] for v in it["variants"][-3:] if v.get("answer") and v["answer"] != it["answer"]],
+         "o": it.get("outdated_note", "")[:300], "b": len({x["book"] for x in it["sources"]}),
+         "l": [{"t": lk["type"], "to": lk["to"]} for lk in it.get("links", []) if lk["to"] in its and lk["type"] != "part_of"][:6],
+         "parent": par.get(k, "")} for k, it in its.items()]}
+    html_ = tpl.read_text(encoding="utf-8").replace("__TITLE__", f"{st.domain} – Destileria").replace(
+        "__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    out = st.dir / "mindmap.html"
+    _atomic_write(out, html_)
+    return out
+
+
 # ===================================================================
 #  7 WRITE – sections, topics, pages
 # ===================================================================
@@ -1345,6 +1413,7 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
         index.append("")
     _atomic_write(st.dir / "000_Index.md", "\n".join(index))
     write_map(st, order, files, mp)
+    write_mindmap(st, order, mp)
     review(st)
     say(f"   ✅ write: {len(order)} topic pages in {len(tree)} sections, in learning order → {st.dir / '000_Index.md'} · map.md")
     return mp
@@ -1634,6 +1703,74 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
 #  status, image, CLI
 # ===================================================================
 
+# ===================================================================
+#  NEW KNOWLEDGE AREA – your own domains (medicine, history, …)
+# ===================================================================
+
+PROFILE_WRITER = """You write a profile for Destileria, a tool that distils many books of ONE knowledge area into one exact,
+checked knowledge base and then into flash cards. A profile says what counts as knowledge in that area.
+Write the profile for the area given by the user, in EXACTLY the format of the example (same headings, same SETTINGS
+keys, English, concise). Choose:
+- match: words of folder names that mean this area (English and Serbian, singular/plural), comma separated
+- kinds: 8–12 item kinds that fit the area, most basic first (e.g. medicine: term, anatomy, physiology, disease, symptom,
+  diagnosis, drug, dosage_rule, procedure, guideline, warning)
+- example, keys, questions: what a good example is, how keys are written, what to ask the text
+- ## RULES, ## ROLE: EXTRACTOR, ## ROLE: REVIEWER: what is special for this area – evidence, sources, dates, safety
+  (for medicine and health: no diagnosis or treatment advice for a person, keep doses and contraindications complete,
+  mark evidence level and guideline year; for history: dates, places, sources and historiography views; for military:
+  doctrine, terms, organisation, history – no instructions for weapons or attacks)
+- ## CARDS: what good flash cards in this area look like
+Answer with the profile file only, no explanation."""
+
+
+def _slug_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name.strip()).strip("_")
+
+
+def new_domain(name: str, profile: str = "", make_profile: bool = False) -> str:
+    folder = _slug_name(name)
+    if not folder or folder.startswith("_"):
+        raise SystemExit("❌ Give a name with letters or digits, e.g. Medicine, History, Military")
+    root_dir = MCP.parent if MCP.name.lower() == "app" else MCP
+    inp = Path(os.environ.get("INPUT_DIR") or root_dir / "Input_Books") / folder
+    docs = DOCS / folder
+    inp.mkdir(parents=True, exist_ok=True)
+    docs.mkdir(parents=True, exist_ok=True)
+    L = [f"📁 knowledge area '{folder}'", f"   books go to:   {inp}", f"   Markdown in:   {docs}"]
+    if make_profile:
+        pname = folder.lower()
+        pf = PROFILES_DIR / f"{pname}.md"
+        if pf.exists():
+            L.append(f"   profile '{pname}' already exists – kept: {pf}")
+        else:
+            example = (PROFILES_DIR / "trading.md").read_text(encoding="utf-8") if (PROFILES_DIR / "trading.md").exists() else ""
+            text = ""
+            with contextlib.suppress(Exception):
+                data = K.llm_json(PROFILE_WRITER + '\nAnswer ONLY with JSON: {"profile": "<the whole file>"}',
+                                  f"AREA: {name}\n\nEXAMPLE PROFILE (format only):\n\n{example}", max_tokens=4000)
+                text = data.get("profile", "") if isinstance(data, dict) else ""
+            text = re.sub(r"^```\w*\n|\n```\s*$", "", (text or "").strip())
+            if "## SETTINGS" not in text or "kinds:" not in text:
+                base = (PROFILES_DIR / "general.md").read_text(encoding="utf-8")
+                text = re.sub(r"^# .*$", f"# Profile: {pname} – {name}", base, count=1, flags=re.M)
+                text = re.sub(r"^match:.*$", f"match: {folder.lower()}, {name.strip().lower()}", text, count=1, flags=re.M)
+                L.append("   (the LLM did not answer – the profile starts as a copy of 'general'; edit it)")
+            text = re.sub(r"^# .*$", f"# Profile: {pname} – {name}", text, count=1, flags=re.M) if text.startswith("#") else \
+                f"# Profile: {pname} – {name}\n\n" + text
+            PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+            _atomic_write(pf, text.rstrip() + "\n")
+            L.append(f"   ✨ new profile '{pname}': {pf}  – read it and edit what is wrong (it is plain text)")
+        profile = pname
+    if profile:
+        profile_for(folder, profile)
+        L.append(f"   profile: {profile} (remembered for this area)")
+    else:
+        L.append(f"   profile: {match_profile(folder)} (chosen by the folder name; change it any time)")
+    L += ["", "Next: put the books (PDF, EPUB …) into the books folder, then in the panel: step 1 → Convert new books,",
+          "step 5 → Distil the next book(s) for this area."]
+    return "\n".join(L)
+
+
 def profiles_report() -> str:
     L = ["Profiles (app\\profiles\\*.md):"]
     for n in list_profiles():
@@ -1658,6 +1795,15 @@ def status(domain: str) -> str:
     ver = Counter(v["status"] for it in its for v in it["verify"])
     cov = json.loads((st.dir / "coverage.json").read_text(encoding="utf-8")) if (st.dir / "coverage.json").exists() else {}
     nl = sum(len(i.get("links", [])) for i in its)
+    pend = _batches(st).get("pending")
+    if pend:
+        return (f"⏸ {domain}: batch {pend['n']} ({pend['label']}) waits for your decision → {st.dir / 'batch_latest.md'}\n"
+                + status_line_plain(st, prof, c, total, its, ver, cov, nl))
+    return status_line_plain(st, prof, c, total, its, ver, cov, nl)
+
+
+def status_line_plain(st, prof, c, total, its, ver, cov, nl) -> str:
+    domain = st.domain
     return (f"🍶 {domain} · profile {prof}: {len(st.ledger)}/{total} chunks have a status ({100 * len(st.ledger) / max(total, 1):.0f}%) · "
             f"new knowledge {c['extracted']} · only confirmed {c['confirmed']} · repeated text {c['duplicate']} · "
             f"no knowledge {c['no_knowledge']} · errors {c['error']}\n"
@@ -1678,6 +1824,173 @@ def build_image() -> str:
 STEPS = ["extract", "merge", "review", "verify", "docs", "coverage", "links", "write", "cards"]
 
 
+# ===================================================================
+#  BATCHES – read some books, write a review, wait for your decision
+# ===================================================================
+
+_SNAP_FILES = ["items.json", "aliases.json", "topics.json", "sections.json", "links_done.json", "coverage.json"]
+
+
+def _batches(st: State) -> dict:
+    f = st.dir / "batches.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"pending": None, "history": []}
+
+
+def _save_batches(st: State, b: dict) -> None:
+    _atomic_write(st.dir / "batches.json", json.dumps(b, ensure_ascii=False, indent=1))
+
+
+def batch_books(st: State) -> List[str]:
+    """Books (relative names as in the ledger) read in this run: the next BOOKS_LIMIT books that still have unread parts."""
+    if not BOOKS_LIMIT:
+        return []
+    out = []
+    for p in books(st.domain):
+        cs = chunks_of(p)
+        if any(st.ledger.get(c["id"], {}).get("status", "error") == "error" for c in cs):
+            out.append(cs[0]["book"] if cs else str(p))
+        if len(out) >= BOOKS_LIMIT:
+            break
+    return out
+
+
+def start_batch(st: State, label: str) -> dict:
+    snap = st.dir / "_batch_snapshot"
+    if snap.exists():
+        shutil.rmtree(snap)
+    snap.mkdir(parents=True)
+    st.save(True)
+    for f in _SNAP_FILES:
+        if (st.dir / f).exists():
+            shutil.copy2(st.dir / f, snap / f)
+    lines = len(st.ledger_f.read_text(encoding="utf-8").splitlines()) if st.ledger_f.exists() else 0
+    b = _batches(st)
+    n = len(b["history"]) + 1
+    b["pending"] = {"n": n, "label": label, "books": batch_books(st), "started": datetime.now().isoformat(timespec="seconds"),
+                    "ledger_lines": lines, "existed": [f for f in _SNAP_FILES if (st.dir / f).exists()], "profile": P["name"]}
+    _save_batches(st, b)
+    return b["pending"]
+
+
+def batch_report(st: State, pend: dict) -> Path:
+    """What this batch changed in the knowledge base, so you can judge it before going on."""
+    snap = st.dir / "_batch_snapshot"
+    before = json.loads((snap / "items.json").read_text(encoding="utf-8")) if (snap / "items.json").exists() else {}
+    now = st.items
+    lines = st.ledger_f.read_text(encoding="utf-8").splitlines() if st.ledger_f.exists() else []
+    recs = [json.loads(x) for x in lines[pend["ledger_lines"]:] if x.strip()]
+    cs = Counter(r["status"] for r in recs)
+    new = [it for k, it in now.items() if k not in before]
+    ext, conf = [], []
+    for k, it in now.items():
+        if k in before:
+            b = before[k]
+            if it["answer"] != b["answer"] or len(it["variants"]) > len(b["variants"]) or len(it["examples"]) > len(b["examples"]):
+                ext.append((b, it))
+            elif len(it["sources"]) > len(b["sources"]):
+                conf.append(it)
+    merged = [k for k in before if k not in now]
+    doubts = [it for it in new + [x for _, x in ext] if "doubt" in it["flags"]]
+    off = [it for it in new if "off_topic" in it["flags"]]
+    books_read = sorted({r["book"] for r in recs})
+    cov = json.loads((st.dir / "coverage.json").read_text(encoding="utf-8")) if (st.dir / "coverage.json").exists() else {}
+    L = [f"# {st.domain} – batch {pend['n']}: {pend['label']}", "",
+         f"_profile **{pend.get('profile', P['name'])}** · started {pend['started']} · finished {datetime.now():%Y-%m-%d %H:%M}_", "",
+         "**This batch waits for your decision.** Read it, check a few items in Jan, then in the panel (step 5):",
+         "**Approve the batch** → the next batch can start and these items go into the cards; or",
+         "**Undo the batch** → everything this batch changed is taken back (edit the profile or the rules first, then run it again).", "",
+         "## Summary", "",
+         "| | |", "|---|---|",
+         f"| Books read | {len(books_read)} |",
+         f"| Parts (chunks) read | {cs['extracted'] + cs['confirmed'] + cs['no_knowledge']} · repeated text skipped {cs['duplicate']} · errors {cs['error']} |",
+         f"| **New knowledge** (new items) | **{len(new)}** |",
+         f"| Added to existing items | {len(ext)} |",
+         f"| Only confirmed (already known) | {len(conf)} |",
+         f"| Merged as the same knowledge | {len(merged)} |",
+         f"| The model doubts | {len(doubts)} |",
+         f"| Not about this domain (left out) | {len(off)} |",
+         f"| Audit: parts fully covered | {cov.get('audit_complete_pct', '–')} % |", ""]
+    if books_read:
+        L += ["Books: " + " · ".join(f"`{Path(b).stem[:70]}`" for b in books_read), ""]
+    L += ["## Check it in Jan", "", "Ask Jan these questions and compare the answer with the item (Local-Rag searches the full books):", ""]
+    for it in [x for x in new if "off_topic" not in x["flags"]][:6]:
+        L.append(f"- *Pretraži knjige:* {it['question']}  → item `{it['key']}`")
+    L += ["", f"## New knowledge ({len(new)})", ""]
+    by_t: Dict[str, List[dict]] = defaultdict(list)
+    for it in new:
+        by_t[it["topic"]].append(it)
+    shown = 0
+    for t in sorted(by_t):
+        L += [f"### {t}", ""]
+        for it in by_t[t]:
+            if shown >= 400:
+                break
+            shown += 1
+            flag = " ⚠ doubt" if "doubt" in it["flags"] else " ⛔ off-topic" if "off_topic" in it["flags"] else ""
+            src = it["sources"][0] if it["sources"] else {}
+            L += [f"- **`{it['key']}`** ({it['kind']}){flag}  ", f"  **{it['question']}**  ", f"  {it['answer']}  "]
+            if it["examples"]:
+                L.append(f"  `{it['examples'][0]['code'][:160].replace(chr(10), ' ⏎ ')}`  ")
+            L.append(f"  <sub>{Path(src.get('book', '')).stem[:60]} · {src.get('heading', '')[:60]}</sub>")
+        L.append("")
+    if shown >= 400:
+        L += [f"_… {len(new) - 400} more new items – see the pages._", ""]
+    L += [f"## Added to existing knowledge ({len(ext)})", ""]
+    for b, it in ext[:200]:
+        add = it["variants"][-1]["answer"] if len(it["variants"]) > len(b["variants"]) else it["answer"]
+        L += [f"- **`{it['key']}`** – before: {b['answer'][:160]}  ", f"  → added: {add[:200]}"]
+    L += ["", f"## Only confirmed ({len(conf)})", "", ", ".join(f"`{it['key']}`" for it in conf[:300]) or "–", ""]
+    L += [f"## The model doubts ({len(doubts)})", ""]
+    for it in doubts[:150]:
+        rv = it.get("review", {})
+        L.append(f"- `{it['key']}` – {rv.get('problem', '')[:200]}  \n  suggested: {rv.get('correction', '')[:200]}")
+    L += ["", f"## Not about this domain ({len(off)})", ""] + [f"- `{it['key']}` – {it['answer'][:120]}" for it in off[:100]]
+    rd = st.dir / "review"
+    rd.mkdir(exist_ok=True)
+    f = rd / f"batch_{pend['n']:03d}.md"
+    _atomic_write(f, "\n".join(L) + "\n")
+    _atomic_write(st.dir / "batch_latest.md", "\n".join(L) + "\n")
+    return f
+
+
+def approve(domain: str) -> str:
+    st = State(domain)
+    b = _batches(st)
+    pend = b.get("pending")
+    if not pend:
+        return f"🍶 {domain}: no batch waits for a decision."
+    pend["decision"], pend["decided"] = "approved", datetime.now().isoformat(timespec="seconds")
+    b["history"].append(pend)
+    b["pending"] = None
+    _save_batches(st, b)
+    shutil.rmtree(st.dir / "_batch_snapshot", ignore_errors=True)
+    return f"✅ {domain}: batch {pend['n']} ({pend['label']}) approved – the next batch can start; cards include it."
+
+
+def reject(domain: str) -> str:
+    st = State(domain)
+    b = _batches(st)
+    pend = b.get("pending")
+    if not pend:
+        return f"🍶 {domain}: no batch waits for a decision."
+    snap = st.dir / "_batch_snapshot"
+    for f in _SNAP_FILES:
+        if f in pend.get("existed", []) and (snap / f).exists():
+            shutil.copy2(snap / f, st.dir / f)
+        elif (st.dir / f).exists():
+            (st.dir / f).unlink()
+    if st.ledger_f.exists():
+        keep = st.ledger_f.read_text(encoding="utf-8").splitlines()[:pend["ledger_lines"]]
+        _atomic_write(st.ledger_f, "".join(x + "\n" for x in keep))
+    pend["decision"], pend["decided"] = "undone", datetime.now().isoformat(timespec="seconds")
+    b["history"].append(pend)
+    b["pending"] = None
+    _save_batches(st, b)
+    shutil.rmtree(snap, ignore_errors=True)
+    return (f"↩ {domain}: batch {pend['n']} undone – the knowledge base is as it was before it. "
+            f"Change the profile or the rules if needed and run the batch again.")
+
+
 def run(domain: str, only: str = "", profile: str = "") -> None:
     if not (DOCS / domain).exists():
         raise SystemExit(f"❌ No domain '{domain}' in {DOCS}")
@@ -1685,17 +1998,34 @@ def run(domain: str, only: str = "", profile: str = "") -> None:
     prof = use_profile(profile_for(domain, profile))
     say(f"🍶 Destileria · {domain} · profile {prof['name']} ({prof['title']}) · {datetime.now():%Y-%m-%d %H:%M} · "
         f"LLM {os.environ.get('JAN_API_URL', '(JAN_API_URL not set)')}")
+    pend = _batches(st).get("pending")
+    if pend and only in ("", "extract", "coverage", "cards"):
+        raise SystemExit(f"⏸ {domain}: batch {pend['n']} ({pend['label']}) waits for your decision – read "
+                         f"{st.dir / 'batch_latest.md'}, then approve it (--approve {domain}) or undo it (--undo {domain}).")
+    batch = None
+    if not only:
+        names = batch_books(st)
+        label = (f"sample of {SAMPLE} parts" if SAMPLE else
+                 ", ".join(Path(n).stem[:50] for n in names) if names else "all remaining books")
+        batch = start_batch(st, label)
+        say(f"📦 batch {batch['n']}: {label}")
     try:
-        _run_steps(st, domain, only)
+        _run_steps(st, domain, only, stop_before_cards=batch is not None)
     finally:
         st.save(True)                      # nothing read is lost on Ctrl+C / Stop
+    if batch:
+        f = batch_report(st, batch)
+        say(f"\n📝 Review of this batch: {f}\n   ⏸ Read it, check a few items in Jan, then: Approve the batch (or Undo it).")
     say("\n" + status(domain))
 
 
-def _run_steps(st: State, domain: str, only: str) -> None:
+def _run_steps(st: State, domain: str, only: str, stop_before_cards: bool = False) -> None:
     mp = None
     for s in STEPS:
         if only and s != only:
+            continue
+        if s == "cards" and stop_before_cards:
+            say("\n===== cards: after you approve the batch (panel step 6) =====")
             continue
         say(f"\n===== {STEPS.index(s) + 1}/{len(STEPS)} {s.upper()} =====")
         if s == "extract":
@@ -1730,11 +2060,28 @@ def main(args: List[str]) -> None:
         return args[i + 1]
     global SAMPLE
     profile = val("--profile") if "--profile" in args else ""
+    global BOOKS_LIMIT
     if "--sample" in args:
         SAMPLE = max(1, int(val("--sample")))
+    if "--books" in args:
+        BOOKS_LIMIT = max(1, int(val("--books")))
     try:
         if "--profiles" in args:
             say(profiles_report())
+        elif "--new-domain" in args:
+            say(new_domain(val("--new-domain"), profile, "--new-profile" in args))
+        elif "--mindmap" in args:
+            dm = val("--mindmap")
+            st = State(dm)
+            use_profile(profile_for(dm))
+            mp = {k: tuple(v) for k, v in (json.loads((st.dir / "topics.json").read_text(encoding="utf-8"))
+                                            if (st.dir / "topics.json").exists() else {}).items()} or organise(st)
+            f = write_mindmap(st, learning_order(st, mp), mp)
+            say(f"🧠 mind map: {f}\n   In the panel: step 5 → Mind map (opens in its own window).")
+        elif "--approve" in args:
+            say(approve(val("--approve")))
+        elif "--undo" in args:
+            say(reject(val("--undo")))
         elif "--build-image" in args:
             say(build_image())
         elif "--status" in args:

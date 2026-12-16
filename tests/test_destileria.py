@@ -138,8 +138,14 @@ def forex(tmp_path, monkeypatch):
     return docs
 
 
+def run_approve_cards(domain="Forex"):
+    d.run(domain)
+    d.approve(domain)
+    d.run(domain, "cards")
+
+
 def test_full_run_on_a_trading_domain(forex):
-    d.run("Forex")
+    run_approve_cards()
     out = forex / "_Destileria" / "Forex"
     assert d.profile_for("Forex") == "trading" and not (out / "profile.json").exists()      # chosen by folder name
     st = d.State("Forex")
@@ -217,7 +223,7 @@ def test_second_look_adds_what_the_first_pass_missed(forex, monkeypatch):
 
 
 def test_items_become_small_cards_cached_with_stable_ids(forex, monkeypatch):
-    d.run("Forex")
+    run_approve_cards()
     out = forex / "_Destileria" / "Forex"
     cards = [c for f in sorted((out / "_cards").glob("*.json")) for c in d.json.loads(f.read_text())["cards"]]
     assert len(cards) == 6                                            # 3 items × 2 small cards
@@ -264,10 +270,72 @@ def test_bad_cards_go_back_once_and_are_repaired(forex, monkeypatch):
                               for k in keys]}
         return fake_llm(system, user, max_tokens)
     monkeypatch.setattr(d.K, "llm_json", llm)
-    d.run("Forex")
+    run_approve_cards()
     out = forex / "_Destileria" / "Forex"
     assert seen and "yes_no" in seen[0] and "ambiguous_reference" in seen[0]
     cards = [c for f in (out / "_cards").glob("*.json") for c in d.json.loads(f.read_text())["cards"]]
     assert cards and all(c["front"].startswith("Forex: what is the rule") for c in cards)
     rep = (out / "cards_report.md").read_text(encoding="utf-8")
     assert "went back to the model once" in rep and "Examples of cards repaired" in rep
+
+
+def test_batches_one_book_then_review_then_decision(forex, monkeypatch):
+    monkeypatch.setattr(d, "BOOKS_LIMIT", 1)
+    d.run("Forex")
+    out = forex / "_Destileria" / "Forex"
+    st = d.State("Forex")
+    pend = d._batches(st)["pending"]
+    assert pend and pend["n"] == 1 and len(pend["books"]) == 1 and "Forex Basics" in pend["label"]  # newest book first
+    assert {r["book"] for r in st.ledger.values()} == {"Forex/Forex Basics (2023).md"}              # only that book
+    rep = (out / "batch_latest.md").read_text(encoding="utf-8")
+    assert "waits for your decision" in rep and "## New knowledge (" in rep and "Pretraži knjige" in rep
+    assert not (out / "_cards").exists()                                  # no cards before the decision
+    with pytest.raises(SystemExit):                                       # next batch is blocked until a decision
+        d.run("Forex")
+    assert "approved" in d.approve("Forex")
+    d.run("Forex")                                                        # batch 2 = the second book
+    st = d.State("Forex")
+    assert d._batches(st)["pending"]["n"] == 2
+    n_items = len(st.items)
+    assert "undone" in d.reject("Forex")                                 # undo batch 2
+    st = d.State("Forex")
+    assert {r["book"] for r in st.ledger.values()} == {"Forex/Forex Basics (2023).md"}
+    assert len(st.items) <= n_items and d._batches(st)["pending"] is None
+    assert [h["decision"] for h in d._batches(st)["history"]] == ["approved", "undone"]
+
+
+def test_mind_map_puts_options_under_their_command(forex):
+    d.use_profile("tech")
+    st = d.State("Forex")
+    base = {"examples": [], "variants": [], "sources": [{"book": "b"}], "flags": [], "verify": [], "origin": "books"}
+    for k, kind in (("ls", "command"), ("ls -l", "option"), ("ls -a", "option"), ("rule: x", "rule")):
+        st.items[k] = dict(base, key=k, kind=kind, topic="Files", question=f"q {k}", answer=f"a {k}", links=[])
+    st.items["rule: x"]["links"] = [{"type": "part_of", "to": "ls"}]
+    par = d._parents(st.items)
+    assert par == {"ls -l": "ls", "ls -a": "ls", "rule: x": "ls"}
+    mp = {"Files": ("Filesystem", "Files")}
+    f = d.write_mindmap(st, d.learning_order(st, mp), mp)
+    html = f.read_text(encoding="utf-8")
+    assert "echarts" in html and '"parent": "ls"' in html and "__DATA__" not in html
+
+
+def test_new_knowledge_area_with_a_drafted_profile(forex, monkeypatch, tmp_path):
+    prof_dir = tmp_path / "profiles"
+    import shutil
+    shutil.copytree(d.PROFILES_DIR, prof_dir)
+    monkeypatch.setattr(d, "PROFILES_DIR", prof_dir)
+    monkeypatch.setenv("INPUT_DIR", str(tmp_path / "Input_Books"))
+    draft = "\n".join(["# Profile: x", "", "## SETTINGS", "match: medicine, medicina, medical",
+                       "kinds: term, disease, drug, dosage_rule, warning", "verify: none", "docs: none", "",
+                       "## RULES", "- No treatment advice for a person."])
+    monkeypatch.setattr(d.K, "llm_json", lambda s, u, max_tokens=0: {"profile": draft})
+    out = d.new_domain("Medicine", make_profile=True)
+    assert (tmp_path / "Input_Books" / "Medicine").is_dir() and (forex / "Medicine").is_dir()
+    assert (prof_dir / "medicine.md").read_text().startswith("# Profile: medicine – Medicine")
+    assert d.profile_for("Medicine") == "medicine" and "medicine" in d.list_profiles()
+    assert d.match_profile("Medicina_2025") == "medicine"
+    assert "new profile 'medicine'" in out
+    # the LLM does not answer → a copy of 'general' to edit
+    monkeypatch.setattr(d.K, "llm_json", lambda s, u, max_tokens=0: (_ for _ in ()).throw(OSError("down")))
+    out = d.new_domain("Military History", make_profile=True)
+    assert "copy of 'general'" in out and (prof_dir / "military_history.md").exists()

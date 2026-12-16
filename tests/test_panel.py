@@ -95,3 +95,20 @@ def test_files_outside_project_are_not_served(panel):
     base, _ = panel
     with urllib.request.urlopen(base + "/api/file?path=../../etc/passwd", timeout=10) as r:
         assert "does not exist" in r.read().decode()
+
+
+def test_new_area_and_mind_map_routes(panel):
+    base, root = panel
+    meta = _get(base + "/api/meta")
+    assert meta["actions"]["new_area"]["params"] == ["name", "newprofile"]
+    assert meta["actions"]["d_mindmap"]["open"].startswith("/view/mindmap")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base + "/api/run", {"action": "new_area", "params": {"name": "../evil"}})
+    assert e.value.code == 400
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(base + "/view/mindmap?domain=Python", timeout=10)
+    assert e.value.code == 404
+    (root / "Documents" / "_Destileria" / "Python").mkdir(parents=True)
+    (root / "Documents" / "_Destileria" / "Python" / "mindmap.html").write_text("<html>map</html>", encoding="utf-8")
+    with urllib.request.urlopen(base + "/view/mindmap?domain=Python", timeout=10) as r:
+        assert r.headers["Content-Type"].startswith("text/html") and b"map" in r.read()

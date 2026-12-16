@@ -26,7 +26,8 @@ LocalRAG works through them for you:
 | **De-duplicate** | Duplicate books are found by content (editions, renamed copies) and moved aside, never deleted. |
 | **Search** | A local vector database ([mcp-local-rag](https://www.npmjs.com/package/mcp-local-rag), LanceDB, `multilingual-e5-large`) that your assistant searches over MCP. Hybrid (meaning + exact words) search, re-ordered by a local multilingual reranker (bge-reranker-v2-m3) or the LLM. |
 | **Encyclopedia** | One merged page per topic built from all books, with code examples run in a sandbox. |
-| **Learn** | Export a domain to JSON, SQLite or one Markdown file, plus Anki decks with syntax-highlighted code cards. |
+| **Review** | Destileria works batch by batch (e.g. one book): it writes a review of what it added, then waits for you to approve or undo it. A radial **mind map** shows the distilled knowledge (`ls` in the center, its options around it, each with explanation, example and additions). |
+| **Learn** | Every item becomes 1–4 small Anki cards (one fact each), checked against the rules of good cards. Export to JSON, SQLite or Markdown too. |
 | **Destileria** | Profiles for tech, trading, fitness, philosophy, psychology and general books decide what counts as knowledge. Goes through every chunk of every book once. Each command, option or idea is kept once, confirmations and sources are counted, new details are merged in, and examples are tested in Docker. Coverage is measured. Items are linked (needs first, alternative, replaced by), so pages and cards follow a learning path, with a map of the domain. The result is a clean reference and a deck of cards. |
 
 Everything except the LLM runs on a normal laptop CPU, and no GPU is needed. The LLM can be any OpenAI-compatible server: Jan, llama.cpp, vLLM, Ollama or LM Studio, locally or on your own server. Conversion, cleanup, embeddings and search work without it.
@@ -65,7 +66,7 @@ It deletes nothing and is safe to run again.
 
 Then:
 
-1. Put books into `Input_Books\<domain>\`, for example `Input_Books\Python\`.
+1. Panel step 1 → **Add a knowledge area** (e.g. *Medicine*; the LLM can draft a profile for it), then put the books into `Input_Books\<area>\`.
 2. Double-click **LocalRAG** (if it is missing: `app\Make_Shortcut.bat`). The control panel opens in its own window.
 3. Follow **Next steps** in the panel: *Convert new books*, then *Find duplicates*, then *Build the RAG database*, then *Write the encyclopedia* or *Destileria*.
 

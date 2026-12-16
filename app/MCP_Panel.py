@@ -129,6 +129,26 @@ def _prof(p) -> list:
     return ["--profile", v]
 
 
+def _area(p) -> list:
+    name = str(p.get("name", "")).strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,40}", name):
+        raise ValueError("Name: letters, digits, space, - or _ (e.g. Medicine, History, Military)")
+    prof = str(p.get("newprofile", "") or "")
+    if prof == "__new__":
+        return ["--new-domain", name, "--new-profile"]
+    if prof and prof not in profiles():
+        raise ValueError(f"Unknown profile: {prof!r}")
+    return ["--new-domain", name] + (["--profile", prof] if prof else [])
+
+
+def _books(p) -> list:
+    try:
+        n = int(p.get("books") or 1)
+    except (TypeError, ValueError):
+        raise ValueError("Books must be a number")
+    return ["--books", str(max(1, min(50, n)))]
+
+
 def _topic(p, o):
     t = str(p.get("topic", ""))
     if t not in {x["id"] for x in topics(o)}:
@@ -157,6 +177,14 @@ SECTIONS = [
 
 ACTIONS = {
     # 1 – new books
+    "new_area": dict(section="1", name="Add a knowledge area (your own folder)", duration="seconds; ~30 s with a new profile", vpn=False,
+                     params=["name", "newprofile"],
+                     what="Creates Input_Books\\<name>\\ and Documents\\<name>\\ for a new area of books (e.g. Medicine, History, "
+                          "Military) – every list in the panel shows it at once. Choose how Destileria should read it: an existing "
+                          "profile, or a NEW profile that the LLM drafts for this area (plain text in app\\profiles\\, edit it).",
+                     when="Before you put books of a new area into Input_Books.",
+                     why="Your own areas, not the author's; each area gets rules that fit it.",
+                     cmd=lambda p: [PY, DISTILL] + _area(p)),
     "pending": dict(section="1", name="List books waiting", duration="seconds",
                     what="Lists books in Input_Books that do not have their Markdown file yet.",
                     when="Before converting, to see what will be done.", why="Read-only – changes nothing.",
@@ -307,7 +335,35 @@ ACTIONS = {
     "l_status": dict(section="7", name="Cards status", duration="seconds", params=["domain"],
                      what="How many pages have cards and which changed since.", when="Any time.", why="Overview.",
                      cmd=lambda p: [PY, LEARN, "--status", _dom(p)]),
-    "d_run": dict(section="5", name="Distil a domain (all steps)", duration="hours – resumable; Stop any time", vpn=True,
+    "d_next": dict(section="5", name="Distil the next book(s) → review", duration="~5–30 min per book", vpn=True,
+                   params=["domain", "profile", "books"],
+                   what="Reads only the next book(s) of the domain (newest first), merges what they teach into the knowledge base, "
+                        "checks and links it, then writes a REVIEW (batch_latest.md): new items, what was added to existing items, "
+                        "what was only confirmed, what the model doubts, questions to check in Jan. Then it STOPS and waits.",
+                   when="The normal way to distil: one book (or a few) at a time, so you can judge the result before going on.",
+                   why="You stay in control: nothing goes into the cards before you approve it.",
+                   cmd=lambda p: [PY, DISTILL, "--run", _dom(p)] + _books(p) + _prof(p),
+                   file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/batch_latest.md"),
+    "d_mindmap": dict(section="5", name="Mind map of the distilled knowledge", duration="opens at once", params=["domain"],
+                      open="/view/mindmap?domain={domain}",
+                      what="The knowledge base as a radial mind map: domain → sections → topics → items; an item (e.g. ls) in the "
+                           "center with its options around it, and from each option its answer, example and what other books added. "
+                           "Click a branch to put it in the center, search by name, links lead to related items.",
+                      when="Any time after a batch – to see what was distilled and how it hangs together.",
+                      why="See the whole and the details at once; a good way to review a batch before approving it.",
+                      cmd=lambda p: [PY, DISTILL, "--mindmap", _dom(p)]),
+    "d_approve": dict(section="5", name="Approve the batch (go on)", duration="seconds", params=["domain"],
+                      what="The reviewed batch is good: it is kept, the next batch can start, and its items go into the cards.",
+                      when="After reading batch_latest.md and checking a few items in Jan.", why="Your decision.",
+                      cmd=lambda p: [PY, DISTILL, "--approve", _dom(p)]),
+    "d_undo": dict(section="5", name="Undo the batch", duration="seconds", params=["domain"],
+                   confirm="Everything the last batch changed in the knowledge base is taken back (its books will be read again "
+                           "next time). Continue?",
+                   what="Takes the last batch back completely. Then change the profile or the rules (destileria_rules.md, "
+                        "profiles\\<profile>.md) and run the batch again.",
+                   when="When the review shows the batch is not good.", why="Try again with better rules – nothing is lost.",
+                   cmd=lambda p: [PY, DISTILL, "--undo", _dom(p)]),
+    "d_run": dict(section="5", name="Distil ALL remaining books (one big batch)", duration="hours – resumable; Stop any time", vpn=True,
                   confirm="Destileria reads EVERY part of every book of this domain with Qwen (many thousands of calls) and runs "
                           "the examples in Docker. It takes hours; you can stop it any time and it continues. Continue?",
                   what="1 extract items from every chunk (repeated text skipped) · 2 merge the same item from all books · 3 the model "
@@ -767,6 +823,15 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/log":
             p = LOG_DIR / Path(q.get("id", "")).name
             return self._send(200, p.read_text(encoding="utf-8", errors="replace") if p.exists() else "no log", "text/plain; charset=utf-8")
+        if u.path == "/view/mindmap":
+            dom = q.get("domain", "")
+            f = None
+            if dom in domains() or (DOCS / "_Destileria" / dom).is_dir() and re.fullmatch(r"[A-Za-z0-9 _-]+", dom or ""):
+                cand = (DOCS / "_Destileria" / dom / "mindmap.html").resolve()
+                f = cand if cand.is_file() and DOCS.resolve() in cand.parents else None
+            if not f:
+                return self._send(404, f"No mind map for '{dom}' yet – run Destileria for it (step 5).", "text/plain; charset=utf-8")
+            return self._send(200, f.read_text(encoding="utf-8"), "text/html; charset=utf-8")
         if u.path == "/api/file":
             rel = q.get("path", "")
             a = ACTIONS.get(q.get("action", ""))
@@ -979,8 +1044,13 @@ async function build(){
    if(ps.includes('domain_opt'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain',true);
    if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_topic" style="max-width:320px"></select>`;
    if(ps.includes('profile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_profile"><option value="">automatic (by folder name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
+   if(ps.includes('name'))pr+=`<span class="sub" style="margin:0">Name:</span><input id="p_${id}_name" placeholder="Medicine" style="width:150px">`;
+   if(ps.includes('newprofile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_newprofile"><option value="__new__">✨ new profile for this area (LLM drafts it)</option><option value="">automatic (by name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
+   if(ps.includes('books'))pr+=`<span class="sub" style="margin:0">Books:</span><input id="p_${id}_books" type="number" value="1" min="1" max="50" style="width:60px">`;
    if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
-   const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`:`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
+   const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`
+     :a.open?`<button class="run" onclick="openView('${id}')">Open</button><button class="lnk" onclick="run('${id}')">Rebuild</button>`
+     :`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
    h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">LLM</span>':''}</div>
     <div class="bt">${btn}${a.has_file?`<button class="lnk" onclick="showFile('${id}')">Show report</button>`:''}</div>
     <div class="ds"><b>What:</b> ${esc(a.what)}<br><b>When:</b> ${esc(a.when)} <b>Why:</b> ${esc(a.why)} <b>Takes:</b> ${esc(a.duration)}</div>
@@ -991,7 +1061,10 @@ async function build(){
 }
 async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
  $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
-function params(id){const p={};for(const k of ['domain','topic','count','profile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
+function params(id){const p={};for(const k of ['domain','topic','count','profile','books','name','newprofile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
+function openView(id){const a=META.actions[id];const p=params(id);if(!p)return;
+ const u=a.open.replace('{domain}',encodeURIComponent(p.domain||''));
+ window.open(u,'mm_'+(p.domain||''),'width=1500,height=950');}
 async function run(id){const a=META.actions[id];
  if(a.vpn && ST && !ST.qwen && !confirm('The LLM server does not respond (server off / VPN?). The job will run without Qwen or fail. Run anyway?'))return;
  if(a.confirm && !confirm(a.confirm))return;
@@ -1012,7 +1085,7 @@ async function poll(once){
    const old=$('cur');if(old)old.remove();L.insertAdjacentHTML('beforeend',j.lines.map(esc).join('\n')+'\n');OFF=j.total;ALL_LINES=ALL_LINES.concat(j.lines).slice(-400);if(atB)L.scrollTop=L.scrollHeight;}
   let t=$('cur');if(!t){$('log').insertAdjacentHTML('beforeend','<span id="cur"></span>');t=$('cur');}t.textContent=j.current||'';
   if(j.info)drawPipe(j.info.stages,busy,ALL_LINES,j.current);
-  if(!busy&&window._wasBusy){refresh(1);loadHist();} window._wasBusy=busy;
+  if(!busy&&window._wasBusy){refresh(1);loadHist();if(j.info&&j.info.action==='new_area')build();} window._wasBusy=busy;
  }catch(e){}
  INPOLL=false;
  if(!once){setTimeout(()=>poll(),1000);}

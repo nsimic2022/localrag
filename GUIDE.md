@@ -26,6 +26,23 @@ Every command in this guide also works from PowerShell; the panel runs the same 
 
 ---
 
+## Words used in this guide (always the same meaning)
+
+| Word | Meaning |
+|---|---|
+| **Area** (domain) | One folder of books on one subject: `Input_Books\<area>\` → `Documents\<area>\`. Yours: add one in the panel (step 1 → *Add a knowledge area*). |
+| **Book** | One PDF/EPUB/… → one cleaned Markdown file `Documents\<area>\<book>.md`. |
+| **Part** (chunk) | A piece of a book of about one page (~3,500 characters), cut at headings. |
+| **RAG database** | All parts of all books, with vectors for search by meaning. Used by Jan (and the encyclopedia) to find things. |
+| **Item** | ONE piece of knowledge in the knowledge base: key (`ls -l`, `indicator: rsi`), question, short answer, example, sources, links. |
+| **Knowledge base** | All items of one area, made by Destileria from all books – each piece of knowledge once. Shown as pages, index, map and mind map. |
+| **Batch** | One Destileria run over the next book(s). Ends with a review; nothing goes on until you approve or undo it. |
+| **Profile** | What counts as knowledge in a kind of area (kinds of items, questions, extra rules, card hints): `app\profiles\<name>.md`. |
+| **Card** | One small Anki question → answer (or fill-in-the-blank) made from an item. One item → 0–4 cards. |
+
+**The chain:** book → cleaned Markdown → parts → (a) RAG database for search in Jan; (b) Destileria, batch by batch,
+with your review → knowledge base → cards → Anki. Rules: `destileria_rules.md` (distilling), `card_rules.md` (cards).
+
 ## 1. What is what
 
 **Folder layout:**
@@ -634,6 +651,28 @@ distillation; it continues where the sample stopped.
 Files: `Documents\_Destileria\<domain>\` – `items.json` (the knowledge base), `ledger.jsonl` (status of every chunk),
 `coverage.json`, `pages\`, `000_Index.md`, `map.md`, `review.md`, `profile.json`, `_cards\`, `<domain>_destileria.apkg`.
 **Order in the panel:** 5 Destileria → 6 Anki cards from Destileria → 7 encyclopedia (optional quick overview with its own cards).
+
+**Batches and your review (the normal way).** Panel step 5 → **Distil the next book(s) → review** (or
+`--run <area> --books 1`) reads only the next book (newest first), merges what it teaches into the knowledge base,
+checks and links it, and writes `batch_latest.md` (also `review\batch_NNN.md`): new items with question, answer, example
+and source; what was added to existing items (before → added); what was only confirmed; what was merged; what the model
+doubts; what is not about the area; and questions to check in Jan. Then it **stops**. You read it, look at the mind map,
+ask Jan, and decide: **Approve the batch** (`--approve <area>`) – it is kept, the next batch may start and its items go
+into the cards – or **Undo the batch** (`--undo <area>`) – everything it changed is taken back exactly (items, links,
+which parts were read), so you can change the profile or the rules and run it again. A full run and a sample run are
+batches too. No new batch and no cards while a batch waits.
+
+**Mind map.** Panel step 5 → **Mind map** opens `mindmap.html` in its own window: area → sections → topics → items; put an
+item in the center (search `ls`, or click) and its options stand around it, each with its answer 💡, example 🧪,
+additions from other books ➕, ⚠ outdated notes and 🔗 links. Options hang under their command from the `part_of` links
+or from the key (`ls -l` under `ls`). It is rewritten with every batch; `--mindmap <area>` rebuilds it.
+
+**Your own areas.** Panel step 1 → **Add a knowledge area**: name (e.g. *Medicine*) and a profile – an existing one or
+✨ a new one that the LLM drafts for this area (`--new-domain Medicine --new-profile`). It creates
+`Input_Books\Medicine\` and `Documents\Medicine\`, writes `app\profiles\medicine.md` (plain text – read and correct it)
+and remembers the choice. A fresh installation has no areas at all; the shipped profiles (tech, trading, fitness,
+philosophy, psychology, general) are only starting points.
+
 
 Settings: `DISTILL_PARALLEL` (8 Qwen calls at once), `DISTILL_GLEAN` (1 = second look, 0 = off; about twice the extract time), `DISTILL_LANGUAGE` (English), `DISTILL_AUDIT_PCT` (5),
 `DISTILL_CHUNK_CHARS` (3500).

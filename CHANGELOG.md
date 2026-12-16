@@ -16,6 +16,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **Small cards** from Destileria: every item is split into 0–4 one-fact cards (CARDMAKER role built on Wozniak's 20 rules and Matuschak's prompt principles, with good/bad examples; per-profile hints), then **screened by rules** (too long, yes/no, vague reference, compound, answer in question, trivial cloze …) with one repair round (CARDCHECK) and `cards_report.md`; cached per item.
 
+- **Batches with review**: `--books N` reads the next book(s), writes `batch_latest.md` and waits; `--approve` / `--undo` (exact rollback). Panel buttons in step 5.
+- **Mind map** (`mindmap.html`, ECharts radial tree): item in the center, options around it, answer/example/additions/links on the branches; search and re-centering.
+- **Your own knowledge areas**: panel *Add a knowledge area* / `--new-domain NAME [--new-profile]` creates the folders and a profile drafted by the LLM.
+- Glossary at the top of GUIDE.md.
+
 ### Changed
 - Panel order: 5 Destileria → 6 Anki cards from Destileria → 7 encyclopedia (optional).
 - `destileria_rules.md` is domain-neutral; tech-specific rules moved to `profiles/tech.md`.
