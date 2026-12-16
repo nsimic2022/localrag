@@ -118,7 +118,7 @@ def fake_llm(system, user, max_tokens=0):
         keys = d.re.findall(r"ITEM key=(.+?) ·", user)
         return {"cards": [c for k in keys for c in (
             {"key": k, "type": "basic", "front": f"What is {k}?", "back": "short"},
-            {"key": k, "type": "cloze", "text": f"{k} is {{{{c1::small}}}}"})]}
+            {"key": k, "type": "cloze", "text": f"In forex trading the item {k} is {{{{c1::important}}}}."})]}
     if "order the sections of a knowledge base" in system:
         return {"levels": {"Foundations": 1, "Risk management": 2}}
     if "organise topic names" in system:
@@ -229,3 +229,45 @@ def test_items_become_small_cards_cached_with_stable_ids(forex, monkeypatch):
     monkeypatch.setattr(d.K, "llm_json", lambda s, u, max_tokens=0: calls.append(s[:20]) or fake_llm(s, u, max_tokens))
     d.run("Forex", "cards")
     assert not any(c.startswith("ROLE: CARDMAKER") for c in calls)    # unchanged items: no new LLM calls
+
+
+def test_card_screens_catch_typical_bad_cards():
+    bad = {
+        "answer_too_long": {"type": "basic", "front": "RSI: what does it measure?", "back": " ".join(["word"] * 25)},
+        "yes_no": {"type": "basic", "front": "Is a stop-loss necessary in forex?", "back": "yes"},
+        "ambiguous_reference": {"type": "basic", "front": "What does it return?", "back": "a list"},
+        "needs_the_source": {"type": "basic", "front": "What does the author recommend for risk?", "back": "1%"},
+        "compound": {"type": "basic", "front": "What is RSI and how is it used?", "back": "an oscillator"},
+        "answer_in_question": {"type": "basic", "front": "Which oscillator is called momentum oscillator RSI?",
+                               "back": "momentum oscillator RSI"},
+        "trivial_cloze": {"type": "cloze", "text": "{{c1::The}} pip is the smallest price move of a pair."},
+        "cloze_no_context": {"type": "cloze", "text": "pip is {{c1::small}}"},
+    }
+    for want, card in bad.items():
+        assert want in d.card_problems(card), (want, d.card_problems(card))
+    good = [{"type": "basic", "front": "RSI: above which value is a market usually called overbought?", "back": "70"},
+            {"type": "cloze", "text": "For EUR/USD one pip is {{c1::0.0001}}."}]
+    assert all(d.card_problems(c) == [] for c in good)
+
+
+def test_bad_cards_go_back_once_and_are_repaired(forex, monkeypatch):
+    seen = []
+
+    def llm(system, user, max_tokens=0):
+        if system.startswith("ROLE: CARDMAKER"):
+            keys = d.re.findall(r"ITEM key=(.+?) ·", user)
+            return {"cards": [{"key": k, "type": "basic", "front": "Is this important?", "back": "yes"} for k in keys]}
+        if system.startswith("ROLE: CARDCHECK"):
+            seen.append(user)
+            keys = sorted(set(d.re.findall(r"ITEM key=(.+?) ·", user)))
+            return {"cards": [{"key": k, "type": "basic", "front": f"Forex: what is the rule for {k}?", "back": "see item"}
+                              for k in keys]}
+        return fake_llm(system, user, max_tokens)
+    monkeypatch.setattr(d.K, "llm_json", llm)
+    d.run("Forex")
+    out = forex / "_Destileria" / "Forex"
+    assert seen and "yes_no" in seen[0] and "ambiguous_reference" in seen[0]
+    cards = [c for f in (out / "_cards").glob("*.json") for c in d.json.loads(f.read_text())["cards"]]
+    assert cards and all(c["front"].startswith("Forex: what is the rule") for c in cards)
+    rep = (out / "cards_report.md").read_text(encoding="utf-8")
+    assert "went back to the model once" in rep and "Examples of cards repaired" in rep

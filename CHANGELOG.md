@@ -14,7 +14,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Destileria **second look** at every chunk (finds what the first pass missed), **merging of the same knowledge under two keys** (aliases keep later confirmations), **off-topic** items kept out of pages/cards, unified topic spelling and kinds, sections ordered from basics to advanced in the learning path.
 - `--sample N` and the panel button *Try Destileria on a sample* for a quick trial run; `--profiles` lists profiles and domains.
 
-- **Small cards** from Destileria: every item is split into 1–4 one-fact cards (new CARDMAKER role, per-profile card hints), cached per item.
+- **Small cards** from Destileria: every item is split into 0–4 one-fact cards (CARDMAKER role built on Wozniak's 20 rules and Matuschak's prompt principles, with good/bad examples; per-profile hints), then **screened by rules** (too long, yes/no, vague reference, compound, answer in question, trivial cloze …) with one repair round (CARDCHECK) and `cards_report.md`; cached per item.
 
 ### Changed
 - Panel order: 5 Destileria → 6 Anki cards from Destileria → 7 encyclopedia (optional).

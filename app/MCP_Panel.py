@@ -333,7 +333,7 @@ ACTIONS = {
                     when="After a Destileria run (the full run does this at its end too). Again after new books were distilled.",
                     why="Small cards are remembered, big ones are not. Re-importing keeps your Anki review history.",
                     cmd=lambda p: [PY, DISTILL, "--step", "cards", _dom(p)],
-                    file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/{p.get('domain', '')}_destileria.apkg"),
+                    file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/cards_report.md"),
     "d_status": dict(section="5", name="Destileria status", duration="seconds", params=["domain"],
                      what="How many chunks are read, how many items, how many examples ran, audit coverage.", when="Any time.",
                      why="Overview.", cmd=lambda p: [PY, DISTILL, "--status", _dom(p)],

@@ -1380,69 +1380,193 @@ def cardmaker_system() -> str:
     return f"""ROLE: CARDMAKER.
 {rules("CARDMAKER")}
 
-You turn knowledge items into flash cards that are easy to remember (the minimum information principle):
-- ONE fact per card. The answer of a basic card is a few words or one short sentence (at most ~15 words).
-- An item with several facts, steps, options, conditions or numbers becomes several cards (2–4);
-  a simple item stays ONE card. Never more than 4 cards per item.
-- Use cloze ({{{{c1::hidden part}}}}) for definitions, rules, formulas, exact values and key terms – ONE cloze per card,
-  the hidden part short. Use basic (front → back) for "how / why / when / what is the difference".
-- Every card must make sense alone: name its context (the tool, indicator, exercise, thinker …) in the card.
-- Only what the item says – never add facts. No questions about the book or the author.
-- Language: {LANGUAGE}. Names, commands, code and formulas stay exactly as they are.
+You get knowledge items (key, kind, topic, question, answer). For each item make 0–4 cards following the rules above.
+Language: {LANGUAGE}. Names, commands, code and formulas stay exactly as they are.
 Answer ONLY with JSON: {{"cards": [{{"key": "<item key>", "type": "basic", "front": "…", "back": "…"}},
 {{"key": "<item key>", "type": "cloze", "text": "… {{{{c1::…}}}} …"}}]}}"""
 
 
+def cardfix_system() -> str:
+    return f"""ROLE: CARDCHECK.
+{rules("CARDMAKER")}
+
+{rules("CARDCHECK").split(chr(10) + chr(10), 1)[-1]}
+You get cards that broke the rules, each with the problems found and the item it comes from. Rewrite them so they
+follow the rules – split a card in two if it holds two facts, drop a card that cannot be fixed.
+Language: {LANGUAGE}. Answer ONLY with JSON in the same format: {{"cards": [{{"key": "<item key>", "type": "basic|cloze", …}}]}}"""
+
+
+_YESNO = re.compile(r"^(is|are|was|were|does|do|did|can|could|should|will|would|has|have|must|da li|je li)\b", re.I)
+_VAGUE = re.compile(r"\b(it|this|these|they|them|the above|the former|the latter)\b", re.I)
+_SOURCE = re.compile(r"\b(the author|this book|the book|the text|this chapter|the chapter|in the example above)\b", re.I)
+_COMPOUND = re.compile(r"\b(and|as well as)\s+(how|why|what|when|which|where)\b|^(list|name all|name the|enumerate)\b", re.I)
+_EXPLAIN = re.compile(r"^(explain|describe|discuss|what do you know|tell me|summari[sz]e)\b", re.I)
+_FUNCTION = {"the", "a", "an", "is", "are", "and", "or", "of", "to", "in", "on", "it", "be", "as", "by", "for", "with"}
+_CONTENT = re.compile(r"[A-Za-z][A-Za-z0-9_\-]{3,}")
+_CLOZE = re.compile(r"\{\{c(\d+)::(.*?)(?:::[^}]*)?\}\}")
+
+
+def card_problems(c: dict) -> List[str]:
+    """Deterministic screens for one card (rules 1, 3, 5, 7, 8, 12 of CARDMAKER). Empty list = the card passes."""
+    pr: List[str] = []
+    if c["type"] == "basic":
+        f, b = c["front"].strip(), c["back"].strip()
+        if len(b.split()) > 20:
+            pr.append("answer_too_long")
+        if _YESNO.match(f):
+            pr.append("yes_no")
+        if _VAGUE.search(f) and len(f.split()) < 9:
+            pr.append("ambiguous_reference")
+        if _SOURCE.search(f):
+            pr.append("needs_the_source")
+        if _COMPOUND.search(f) or f.count("?") > 1:
+            pr.append("compound")
+        if _EXPLAIN.match(f):
+            pr.append("explain_question")
+        bw = {w.lower() for w in _CONTENT.findall(b)}
+        fw = {w.lower() for w in _CONTENT.findall(f)}
+        if len(bw) >= 2 and len(bw & fw) / len(bw) > 0.5:
+            pr.append("answer_in_question")
+    elif c["type"] == "cloze":
+        t = c["text"]
+        cl = _CLOZE.findall(t)
+        if not cl:
+            return ["no_cloze"]
+        if len({n for n, _ in cl}) > 3:
+            pr.append("too_many_clozes")
+        for _, hidden in cl:
+            h = hidden.strip()
+            if h.lower() in _FUNCTION or len(h) < 2:
+                pr.append("trivial_cloze")
+            elif len(h.split()) > 8:
+                pr.append("cloze_too_long")
+        if len(_CLOZE.sub(" ", t).split()) < 4:
+            pr.append("cloze_no_context")
+        if _SOURCE.search(t):
+            pr.append("needs_the_source")
+    return pr
+
+
+def _norm_front(c: dict) -> str:
+    t = c["front"] if c["type"] == "basic" else _CLOZE.sub("…", c["text"])
+    return re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+
+
 def _card_hash(it: dict) -> str:
     ex = it["examples"][0]["code"] if it["examples"] else ""
-    return hashlib.sha1(f"{it['question']}|{it['answer']}|{it.get('outdated_note', '')}|{ex}|v1".encode()).hexdigest()[:12]
+    return hashlib.sha1(f"{it['question']}|{it['answer']}|{it.get('outdated_note', '')}|{ex}|v2".encode()).hexdigest()[:12]
 
 
 def _fallback_cards(it: dict) -> List[dict]:
     return [{"type": "basic", "front": it["question"], "back": it["answer"]}]
 
 
+def _parse_cards(st: State, data) -> Dict[str, List[dict]]:
+    got: Dict[str, List[dict]] = defaultdict(list)
+    for c in (data.get("cards", []) if isinstance(data, dict) else []):
+        if not isinstance(c, dict):
+            continue
+        k = st.resolve(c.get("key", ""))
+        if c.get("type") == "cloze" and "{{c" in str(c.get("text", "")):
+            got[k].append({"type": "cloze", "text": str(c["text"]).strip()})
+        elif c.get("type") == "basic" and str(c.get("front", "")).strip() and str(c.get("back", "")).strip():
+            got[k].append({"type": "basic", "front": str(c["front"]).strip(), "back": str(c["back"]).strip()})
+    return got
+
+
 def make_small_cards(st: State, items: List[dict]) -> Dict[str, List[dict]]:
-    """Every item → 1–4 small cards (LLM, CARDMAKER role). Cached per item; only new or changed items are asked."""
+    """Every item → 0–4 small cards (CARDMAKER). Every card is screened by rules; items with failing cards go back to
+    the model once (CARDCHECK) with the problems named. Cached per item; only new or changed items are asked."""
     cf = st.dir / "cards_cache.json"
     cache = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {}
     todo = [it for it in items if cache.get(it["key"], {}).get("h") != _card_hash(it)]
-    say(f"🃏 small cards: {len(items) - len(todo)} items already have cards · {len(todo)} to split now")
-    batches = [todo[i:i + 8] for i in range(0, len(todo), 8)]
-    system = cardmaker_system()
+    say(f"🃏 small cards: {len(items) - len(todo)} items already have cards · {len(todo)} to make now")
+    by_key = {it["key"]: it for it in items}
+    stats: Counter = Counter()
+    fixed_examples: List[str] = []
+
+    def item_text(it):
+        return (f"ITEM key={it['key']} · kind={it['kind']} · topic={it['topic']}\nQ: {it['question']}\nA: {it['answer']}"
+                + (f"\nOUTDATED: {it['outdated_note']}" if it.get("outdated_note") else ""))
 
     def work(b):
-        txt = "\n\n".join(f"ITEM key={it['key']} · kind={it['kind']} · topic={it['topic']}\nQ: {it['question']}\nA: {it['answer']}"
-                           + (f"\nOUTDATED: {it['outdated_note']}" if it.get("outdated_note") else "") for it in b)
-        return b, K.llm_json(system, txt, max_tokens=6000)
+        data = K.llm_json(cardmaker_system(), "\n\n".join(item_text(it) for it in b), max_tokens=6000)
+        got = _parse_cards(st, data)
+        bad = {k: cs for k, cs in got.items() if any(card_problems(c) for c in cs)}
+        n_bad = sum(1 for cs in got.values() for c in cs if card_problems(c))
+        if bad:                                      # one repair round for the items whose cards broke a rule
+            lines = []
+            for k, cs in bad.items():
+                lines.append(item_text(by_key[k]) if k in by_key else f"ITEM key={k}")
+                for c in cs:
+                    txt = f"front: {c['front']} | back: {c['back']}" if c["type"] == "basic" else f"cloze: {c['text']}"
+                    lines.append(f"  CARD ({c['type']}) {txt}  → problems: {', '.join(card_problems(c)) or 'none'}")
+            with contextlib.suppress(Exception):
+                fixed = _parse_cards(st, K.llm_json(cardfix_system(), "\n".join(lines), max_tokens=6000))
+                for k in bad:
+                    new = fixed.get(k)
+                    if new and sum(bool(card_problems(c)) for c in new) < sum(bool(card_problems(c)) for c in bad[k]):
+                        if len(fixed_examples) < 25:
+                            old = bad[k][0]
+                            fixed_examples.append(f"- `{k}`: {old.get('front') or old.get('text')} → "
+                                                  f"{new[0].get('front') or new[0].get('text')}")
+                        got[k] = new
+        return b, got, n_bad
+    batches = [todo[i:i + 8] for i in range(0, len(todo), 8)]
     t0, n, made = time.time(), 0, 0
     with ThreadPoolExecutor(PARALLEL) as ex:
         for f in as_completed([ex.submit(work, b) for b in batches]):
             n += 1
             try:
-                b, data = f.result()
+                b, got, n_bad = f.result()
             except Exception:
                 continue                                   # those items get one simple card now, retried next time
-            got: Dict[str, List[dict]] = defaultdict(list)
-            for c in (data.get("cards", []) if isinstance(data, dict) else []):
-                if not isinstance(c, dict):
-                    continue
-                k = st.resolve(c.get("key", ""))
-                if c.get("type") == "cloze" and "{{c" in str(c.get("text", "")):
-                    got[k].append({"type": "cloze", "text": str(c["text"]).strip()})
-                elif c.get("type") == "basic" and str(c.get("front", "")).strip() and str(c.get("back", "")).strip():
-                    got[k].append({"type": "basic", "front": str(c["front"]).strip(), "back": str(c["back"]).strip()})
+            stats["first_pass_failed"] += n_bad
             with _lock:
                 for it in b:
-                    cs = got.get(it["key"], [])[:4]
-                    if cs:
-                        cache[it["key"]] = {"h": _card_hash(it), "cards": cs}
-                        made += len(cs)
+                    cs = [c for c in got.get(it["key"], []) if not card_problems(c)] or got.get(it["key"], [])[:1]
+                    cs = cs[:4]
+                    cache[it["key"]] = {"h": _card_hash(it), "cards": cs}   # [] = trivia, no card (rule 14)
+                    made += len(cs)
                 _atomic_write(cf, json.dumps(cache, ensure_ascii=False))
             status_line(f"[{n}/{len(batches)}] small cards · {made} cards · {n / max(time.time() - t0, 1) * 60:.0f} batches/min")
     if batches:
         print(file=sys.stderr)
-    return {it["key"]: cache.get(it["key"], {}).get("cards") or _fallback_cards(it) for it in items}
+    out = {it["key"]: (cache[it["key"]]["cards"] if it["key"] in cache else _fallback_cards(it)) for it in items}
+    cards_report(st, out, stats, fixed_examples)
+    return out
+
+
+def cards_report(st: State, out: Dict[str, List[dict]], stats: Counter, fixed_examples: List[str]) -> None:
+    probs: Counter = Counter()
+    examples: Dict[str, List[str]] = defaultdict(list)
+    fronts: Dict[str, List[str]] = defaultdict(list)
+    all_cards = [(k, c) for k, cs in out.items() for c in cs]
+    for k, c in all_cards:
+        for pr in card_problems(c):
+            probs[pr] += 1
+            if len(examples[pr]) < 5:
+                examples[pr].append(f"`{k}`: " + (c.get("front") or c.get("text", ""))[:120])
+        fronts[_norm_front(c)].append(k)
+    dup = {f: ks for f, ks in fronts.items() if len(set(ks)) > 1}
+    n_items = len(out)
+    L = [f"# {st.domain} – flash card quality", "",
+         f"{len(all_cards)} cards from {n_items} items (≈{len(all_cards) / max(n_items, 1):.1f} per item) · "
+         f"{sum(1 for c in out.values() if not c)} items had no card worth making (trivia) · "
+         f"{sum(1 for _, c in all_cards if c['type'] == 'cloze')} cloze · {sum(1 for _, c in all_cards if c['type'] == 'basic')} basic", "",
+         f"This run: {stats['first_pass_failed']} cards broke a rule on the first try and went back to the model once.", "",
+         "Rules: app\\destileria_rules.md → ROLE: CARDMAKER / CARDCHECK (Wozniak's 20 rules, Matuschak's prompt principles).", "",
+         "## Cards that still break a rule", ""]
+    if not probs:
+        L.append("None. ✅")
+    for pr, n in probs.most_common():
+        L += [f"- **{pr}** ×{n}"] + [f"  - {e}" for e in examples[pr]]
+    L += ["", f"## Questions that look alike in different items ({len(dup)}) – may be confused in Anki", ""]
+    L += [f"- {f[:100]} – {', '.join(sorted(set(ks)))[:200]}" for f, ks in list(dup.items())[:40]]
+    if fixed_examples:
+        L += ["", "## Examples of cards repaired this run", ""] + fixed_examples
+    _atomic_write(st.dir / "cards_report.md", "\n".join(L) + "\n")
+    say(f"   card check: {sum(probs.values())} cards still break a rule · {len(dup)} look-alike questions → cards_report.md")
 
 
 def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> str:
@@ -1471,7 +1595,7 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
         d = per.setdefault(top, {"id": _slug(top), "file": f"{rank.get((sec, top), 999):03d}_{_slug(top)}",
                                  "topic": top, "section": sec, "cards": []})
         n_items += 1
-        for i, c in enumerate(small[it["key"]]):
+        for i, c in enumerate(small.get(it["key"], [])):
             c = dict(c, guid=f"{it['key']}#{i}")
             if i == 0 and c["type"] == "basic":            # the first card also shows the example as context
                 ex = it["examples"][0] if it["examples"] else None
