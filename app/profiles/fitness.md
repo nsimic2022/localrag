@@ -25,5 +25,5 @@ questions: Which exercise, how exactly is it done (setup, execution, cues), whic
 - Check against current exercise science (ACSM / NSCA level). Flag myths (e.g. spot reduction), unsafe advice and
   numbers without context.
 
-## ROLE: CARDMAKER
+## CARDS
 - Exercise items: one card for the key cue, one for the common mistake, one for the muscles.

@@ -5,8 +5,9 @@ One file per kind of domain. Destileria picks the profile by the **folder name**
 uses `general`. You can force one: `py destileria.py --run Forex --profile trading` (it is remembered for that domain)
 or choose it in the panel.
 
-Each file has a `## SETTINGS` block and then the same headings as `destileria_rules.md` (`## RULES`,
-`## ROLE: EXTRACTOR`, `## ROLE: REVIEWER` …). Their text is **added** to the general rules for that role.
+Each file has a `## SETTINGS` block, then the same headings as `destileria_rules.md` (`## RULES`,
+`## ROLE: EXTRACTOR`, `## ROLE: REVIEWER` …) – added to the distilling rules for that role – and `## CARDS`,
+added to the flash-card rules of `card_rules.md`.
 Copy a file to make a new profile – the file name is the profile name.
 
 | Setting | Meaning |

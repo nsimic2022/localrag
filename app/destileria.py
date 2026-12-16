@@ -80,7 +80,8 @@ DUP_SHARE = 0.7            # chunk counts as a duplicate when 70 % of its finger
 SKETCH = 64
 
 _lock = threading.RLock()
-RULES_FILE = MCP / "destileria_rules.md"
+RULES_FILE = MCP / "destileria_rules.md"           # distilling: books → one knowledge base
+CARD_RULES_FILE = MCP / "card_rules.md"            # flash cards: knowledge base → small Anki cards
 PROFILES_DIR = MCP / "profiles"
 PROFILE_ORDER = ["tech", "trading", "fitness", "philosophy", "psychology", "general"]
 SAMPLE = 0                 # --sample N: read only N new chunks in this run (a quick trial)
@@ -158,13 +159,19 @@ def use_profile(name: str) -> dict:
 
 
 def rules(role: str) -> str:
-    """General rules + rules of one role (destileria_rules.md) + the same headings from the profile."""
+    """Rules for one role. Distilling roles: destileria_rules.md + the profile's headings.
+    Card roles (CARDMAKER, CARDCHECK): card_rules.md + the profile's "## CARDS" section."""
+    role = role.upper()
+    cards = role in ("CARDMAKER", "CARDCHECK")
     try:
-        g = _sections(RULES_FILE.read_text(encoding="utf-8"))
+        g = _sections((CARD_RULES_FILE if cards else RULES_FILE).read_text(encoding="utf-8"))
     except Exception:
         g = {}
     p = P["sections"]
-    parts = [g.get("RULES", ""), p.get("RULES", ""), g.get(f"ROLE: {role.upper()}", ""), p.get(f"ROLE: {role.upper()}", "")]
+    if cards:
+        parts = [g.get("RULES", ""), g.get(f"ROLE: {role}", ""), p.get("CARDS", "") if role == "CARDMAKER" else ""]
+    else:
+        parts = [g.get("RULES", ""), p.get("RULES", ""), g.get(f"ROLE: {role}", ""), p.get(f"ROLE: {role}", "")]
     return "\n\n".join(x for x in parts if x).strip()
 
 
@@ -1386,11 +1393,18 @@ Answer ONLY with JSON: {{"cards": [{{"key": "<item key>", "type": "basic", "fron
 {{"key": "<item key>", "type": "cloze", "text": "… {{{{c1::…}}}} …"}}]}}"""
 
 
+def _card_check_text() -> str:
+    try:
+        return _sections(CARD_RULES_FILE.read_text(encoding="utf-8")).get("ROLE: CARDCHECK", "")
+    except Exception:
+        return ""
+
+
 def cardfix_system() -> str:
     return f"""ROLE: CARDCHECK.
 {rules("CARDMAKER")}
 
-{rules("CARDCHECK").split(chr(10) + chr(10), 1)[-1]}
+{_card_check_text()}
 You get cards that broke the rules, each with the problems found and the item it comes from. Rewrite them so they
 follow the rules – split a card in two if it holds two facts, drop a card that cannot be fixed.
 Language: {LANGUAGE}. Answer ONLY with JSON in the same format: {{"cards": [{{"key": "<item key>", "type": "basic|cloze", …}}]}}"""
