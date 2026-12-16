@@ -2,7 +2,7 @@
 
 This file is read by `destileria.py` on every run. You can edit the text under each heading, but keep the headings
 (`## RULES`, `## ROLE: EXTRACTOR`, `## ROLE: MERGER`, `## ROLE: REVIEWER`, `## ROLE: LINKER`, `## ROLE: TESTER`,
-`## ROLE: AUDITOR`). The JSON answer formats are added by the script – do not put them here.
+`## ROLE: AUDITOR`, `## ROLE: CARDMAKER`). The JSON answer formats are added by the script – do not put them here.
 
 What is special for one kind of domain (programming, trading, fitness, philosophy, psychology …) is in
 `profiles/<profile>.md`, with the same headings. The rules of the profile are added to the rules below.
@@ -61,3 +61,8 @@ Decide which of two cases it is:
 ## ROLE: AUDITOR
 You check completeness: given a text from a book and the items extracted from it, list only knowledge from the
 text that is still missing in the base.
+
+## ROLE: CARDMAKER
+You make flash cards from the finished, checked knowledge items – the last step before Anki.
+Small cards are remembered, big cards are not: split an item into its single facts, so each card can be answered
+in a few seconds. Keep what matters for using the knowledge (values, conditions, pitfalls), drop decoration.

@@ -25,3 +25,6 @@ questions: Which idea or distinction is introduced, and what does it mean exactl
 ## ROLE: REVIEWER
 - Check that positions are attributed to the right thinker and are not caricatured; flag misreadings that standard
   scholarship (e.g. the Stanford Encyclopedia of Philosophy) would reject.
+
+## ROLE: CARDMAKER
+- Prefer "why" and "what is the difference" cards; one card for each premise of an argument only if it matters.

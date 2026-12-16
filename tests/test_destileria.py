@@ -114,6 +114,11 @@ def fake_llm(system, user, max_tokens=0):
     if system.startswith("ROLE: LINKER"):
         return {"links": [{"from": "calc: position size", "type": "requires", "to": "pip"},
                           {"from": "rule: always use a stop-loss", "type": "see_also", "to": "calc: position size"}]}
+    if system.startswith("ROLE: CARDMAKER"):
+        keys = d.re.findall(r"ITEM key=(.+?) ·", user)
+        return {"cards": [c for k in keys for c in (
+            {"key": k, "type": "basic", "front": f"What is {k}?", "back": "short"},
+            {"key": k, "type": "cloze", "text": f"{k} is {{{{c1::small}}}}"})]}
     if "order the sections of a knowledge base" in system:
         return {"levels": {"Foundations": 1, "Risk management": 2}}
     if "organise topic names" in system:
@@ -209,3 +214,18 @@ def test_second_look_adds_what_the_first_pass_missed(forex, monkeypatch):
     monkeypatch.setattr(d.K, "llm_json", llm)
     d.run("Forex", "extract")
     assert "concept: pip value" in d.State("Forex").items
+
+
+def test_items_become_small_cards_cached_with_stable_ids(forex, monkeypatch):
+    d.run("Forex")
+    out = forex / "_Destileria" / "Forex"
+    cards = [c for f in sorted((out / "_cards").glob("*.json")) for c in d.json.loads(f.read_text())["cards"]]
+    assert len(cards) == 6                                            # 3 items × 2 small cards
+    assert {c["type"] for c in cards} == {"basic", "cloze"}
+    assert "pip#0" in {c["guid"] for c in cards} and "pip#1" in {c["guid"] for c in cards}
+    first = next(c for c in cards if c["guid"] == "calc: position size#0")
+    assert "100 / (20 x 10)" in first["back"]                         # the example stays as context on the first card
+    calls = []
+    monkeypatch.setattr(d.K, "llm_json", lambda s, u, max_tokens=0: calls.append(s[:20]) or fake_llm(s, u, max_tokens))
+    d.run("Forex", "cards")
+    assert not any(c.startswith("ROLE: CARDMAKER") for c in calls)    # unchanged items: no new LLM calls

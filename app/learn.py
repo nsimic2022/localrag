@@ -553,7 +553,7 @@ def build_anki(domain: str, cards_dir: Optional[Path] = None, out_dir: Optional[
             topic = html.escape(d.get("topic", tid))
             if c["type"] == "cloze":
                 note = genanki.Note(model=cloze, fields=[_cloze_html(c["text"]), topic], tags=tags,
-                                    guid=genanki.guid_for(domain, tid, "cloze", c["text"]))
+                                    guid=genanki.guid_for(domain, tid, "cloze", c.get("guid") or c["text"]))
             elif c["type"] == "code":
                 note = genanki.Note(model=code, fields=[_code_html(c["front"], c.get("lang", "python")),
                                                         _code_html(c["back"], "text", "output"), topic], tags=tags,

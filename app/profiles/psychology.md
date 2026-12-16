@@ -24,3 +24,6 @@ questions: Which effect, theory or technique is described, and what exactly does
 
 ## ROLE: REVIEWER
 - Check against the current state of research; flag findings with known replication problems and overstated claims.
+
+## ROLE: CARDMAKER
+- Findings: one card for the claim, one for its evidence or limit.

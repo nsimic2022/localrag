@@ -1376,10 +1376,81 @@ def review(st: State) -> None:
 #  7 CARDS
 # ===================================================================
 
+def cardmaker_system() -> str:
+    return f"""ROLE: CARDMAKER.
+{rules("CARDMAKER")}
+
+You turn knowledge items into flash cards that are easy to remember (the minimum information principle):
+- ONE fact per card. The answer of a basic card is a few words or one short sentence (at most ~15 words).
+- An item with several facts, steps, options, conditions or numbers becomes several cards (2–4);
+  a simple item stays ONE card. Never more than 4 cards per item.
+- Use cloze ({{{{c1::hidden part}}}}) for definitions, rules, formulas, exact values and key terms – ONE cloze per card,
+  the hidden part short. Use basic (front → back) for "how / why / when / what is the difference".
+- Every card must make sense alone: name its context (the tool, indicator, exercise, thinker …) in the card.
+- Only what the item says – never add facts. No questions about the book or the author.
+- Language: {LANGUAGE}. Names, commands, code and formulas stay exactly as they are.
+Answer ONLY with JSON: {{"cards": [{{"key": "<item key>", "type": "basic", "front": "…", "back": "…"}},
+{{"key": "<item key>", "type": "cloze", "text": "… {{{{c1::…}}}} …"}}]}}"""
+
+
+def _card_hash(it: dict) -> str:
+    ex = it["examples"][0]["code"] if it["examples"] else ""
+    return hashlib.sha1(f"{it['question']}|{it['answer']}|{it.get('outdated_note', '')}|{ex}|v1".encode()).hexdigest()[:12]
+
+
+def _fallback_cards(it: dict) -> List[dict]:
+    return [{"type": "basic", "front": it["question"], "back": it["answer"]}]
+
+
+def make_small_cards(st: State, items: List[dict]) -> Dict[str, List[dict]]:
+    """Every item → 1–4 small cards (LLM, CARDMAKER role). Cached per item; only new or changed items are asked."""
+    cf = st.dir / "cards_cache.json"
+    cache = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {}
+    todo = [it for it in items if cache.get(it["key"], {}).get("h") != _card_hash(it)]
+    say(f"🃏 small cards: {len(items) - len(todo)} items already have cards · {len(todo)} to split now")
+    batches = [todo[i:i + 8] for i in range(0, len(todo), 8)]
+    system = cardmaker_system()
+
+    def work(b):
+        txt = "\n\n".join(f"ITEM key={it['key']} · kind={it['kind']} · topic={it['topic']}\nQ: {it['question']}\nA: {it['answer']}"
+                           + (f"\nOUTDATED: {it['outdated_note']}" if it.get("outdated_note") else "") for it in b)
+        return b, K.llm_json(system, txt, max_tokens=6000)
+    t0, n, made = time.time(), 0, 0
+    with ThreadPoolExecutor(PARALLEL) as ex:
+        for f in as_completed([ex.submit(work, b) for b in batches]):
+            n += 1
+            try:
+                b, data = f.result()
+            except Exception:
+                continue                                   # those items get one simple card now, retried next time
+            got: Dict[str, List[dict]] = defaultdict(list)
+            for c in (data.get("cards", []) if isinstance(data, dict) else []):
+                if not isinstance(c, dict):
+                    continue
+                k = st.resolve(c.get("key", ""))
+                if c.get("type") == "cloze" and "{{c" in str(c.get("text", "")):
+                    got[k].append({"type": "cloze", "text": str(c["text"]).strip()})
+                elif c.get("type") == "basic" and str(c.get("front", "")).strip() and str(c.get("back", "")).strip():
+                    got[k].append({"type": "basic", "front": str(c["front"]).strip(), "back": str(c["back"]).strip()})
+            with _lock:
+                for it in b:
+                    cs = got.get(it["key"], [])[:4]
+                    if cs:
+                        cache[it["key"]] = {"h": _card_hash(it), "cards": cs}
+                        made += len(cs)
+                _atomic_write(cf, json.dumps(cache, ensure_ascii=False))
+            status_line(f"[{n}/{len(batches)}] small cards · {made} cards · {n / max(time.time() - t0, 1) * 60:.0f} batches/min")
+    if batches:
+        print(file=sys.stderr)
+    return {it["key"]: cache.get(it["key"], {}).get("cards") or _fallback_cards(it) for it in items}
+
+
 def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> str:
     import learn
     mp = mp or {k: tuple(v) for k, v in (json.loads((st.dir / "topics.json").read_text(encoding="utf-8"))
                                           if (st.dir / "topics.json").exists() else {}).items()}
+    if not mp:
+        mp = organise(st)
     cd = st.dir / "_cards"
     if cd.exists():
         shutil.rmtree(cd)
@@ -1391,26 +1462,32 @@ def step_cards(st: State, mp: Optional[Dict[str, Tuple[str, str]]] = None) -> st
     for it in st.items.values():
         if "off_topic" not in it["flags"]:
             by_topic[mp.get(it["topic"], ("Other", it["topic"]))].append(it)
-    for it in [x for t in order for x in _item_order(by_topic[t])]:
+    ordered = [x for t in order for x in _item_order(by_topic[t])]
+    small = make_small_cards(st, ordered)
+    n_items = 0
+    for it in ordered:
         sec, top = mp.get(it["topic"], ("Other", it["topic"]))
         # id stays the topic slug (Anki keeps the review history by it); the file name carries the learning order
         d = per.setdefault(top, {"id": _slug(top), "file": f"{rank.get((sec, top), 999):03d}_{_slug(top)}",
                                  "topic": top, "section": sec, "cards": []})
-        back = it["answer"]
-        if it.get("outdated_note"):
-            back += f"\n\n⚠ {it['outdated_note']}"
-        ex = it["examples"][0] if it["examples"] else None
-        if ex:
-            back += f"\n\n```{ex.get('lang') or ''}\n{ex['code'].rstrip()}\n```"
+        n_items += 1
+        for i, c in enumerate(small[it["key"]]):
+            c = dict(c, guid=f"{it['key']}#{i}")
+            if i == 0 and c["type"] == "basic":            # the first card also shows the example as context
+                ex = it["examples"][0] if it["examples"] else None
+                if ex:
+                    c["back"] += f"\n\n```{ex.get('lang') or ''}\n{ex['code'].rstrip()}\n```"
+                if it.get("outdated_note"):
+                    c["back"] += f"\n\n⚠ {it['outdated_note']}"
+            d["cards"].append(c)
         run = _best_run(it)
-        if run and run["output"].strip() and len(run["output"]) < 700:
-            back += "\n\n```text\n" + "\n".join(run["output"].splitlines()[:12]) + "\n```"
-        d["cards"].append({"type": "basic", "front": it["question"], "back": back, "guid": it["key"]})
         if run and run["output"].strip() and len(run["code"].splitlines()) <= 12 and len(run["output"]) < 500:
             d["cards"].append({"type": "code", "front": run["code"], "back": run["output"],
                                "lang": "bash" if run["lang"] in _BASH_LANGS else "python"})
     for d in per.values():
         _atomic_write(cd / f"{d['file']}.json", json.dumps(d, ensure_ascii=False, indent=1))
+    n_cards = sum(len(d["cards"]) for d in per.values())
+    say(f"   {n_items} items → {n_cards} small cards (≈{n_cards / max(n_items, 1):.1f} per item), in the learning order")
     return learn.build_anki(st.domain, cards_dir=cd, out_dir=st.dir, deck_root="Destileria", secs={},
                             apkg_name=f"{st.domain}_destileria.apkg")
 

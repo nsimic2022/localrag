@@ -21,3 +21,6 @@ questions: Which commands, options, functions, parameters, settings does it teac
 
 ## ROLE: REVIEWER
 - Check commands, options and code against the current stable version of the tool / language.
+
+## ROLE: CARDMAKER
+- Option items: the card asks what the option does ("`ls -l` shows …?"), and a cloze for the option itself.

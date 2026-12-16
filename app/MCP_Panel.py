@@ -149,9 +149,9 @@ SECTIONS = [
     ("2", "Duplicates", "After a larger batch of new books – so the same book (or an older edition) is not in the database twice."),
     ("3", "Clean up existing Markdown", "Usually once, or when Claude improves the cleanup rules (new rules version)."),
     ("4", "RAG database (search in Jan)", "Make sure every book in Documents is in the database that Qwen in Jan searches."),
-    ("5", "Knowledge – encyclopedia", "One page per topic, merged from all books. After adding books: new topics / refresh pages."),
-    ("6", "Learn – export & Anki cards", "When a domain's encyclopedia is written (or updated): one export file and flash cards for Anki."),
-    ("7", "Destileria – distil ALL knowledge, no repetition", "Reads every part of every book of a domain: one item per command/option/concept, merged from all books, examples run in Docker, compared with --help, coverage measured → pages + Anki."),
+    ("5", "Destileria – all knowledge of a domain, once", "Reads every part of every book of a domain: every piece of knowledge once, merged from all books, checked, linked, in learning order → clean pages. Try a sample first, then the full run."),
+    ("6", "Anki cards – learn the distilled knowledge", "After Destileria: every item is split into 1–4 small cards (one fact each), in the learning order. Run again after Destileria added items – unchanged items keep their cards and your review history."),
+    ("7", "Encyclopedia – quick overview (optional)", "One readable page per topic, written from search results (faster, less complete than Destileria) – with its own export and cards."),
     ("8", "Checks & tools", "When something does not work, after moving to another PC, or when the Docker image changes."),
 ]
 
@@ -242,72 +242,72 @@ ACTIONS = {
                      when="After all books are converted and duplicates removed.", why="Better and multilingual search (questions in Serbian, Serbian books).",
                      cmd=lambda p: [PY, BUILD_DB]),
     # 5 – Knowledge
-    "k_status": dict(section="5", name="Encyclopedia status", duration="seconds", params=["domain"],
+    "k_status": dict(section="7", name="Encyclopedia status", duration="seconds", params=["domain"],
                      what="How many topics are done, waiting or failed; list of topics.", when="Any time.", why="Overview.",
                      cmd=lambda p: [PY, KNOW, "--status", _dom(p)],
                      file_fn=lambda p: f"{DOCS.name}/{KNOWLEDGE.name}/{p.get('domain', '')}/000_Index.md"),
-    "k_update": dict(section="5", name="Update encyclopedia (one click)", duration="a few minutes + ~2–3 min per new/refreshed topic", vpn=True,
+    "k_update": dict(section="7", name="Update encyclopedia (one click)", duration="a few minutes + ~2–3 min per new/refreshed topic", vpn=True,
                      params=["domain"], stages="knowledge",
                      confirm="Qwen checks the books added since the encyclopedia was made, adds the missing topics to the map, "
                              "marks pages worth refreshing and then writes all of them. Continue?",
                      what="All three steps below at once: find what the new books add → add the topics → write the new and refreshed pages.",
                      when="After adding books to a domain that already has an encyclopedia.", why="Keeps the encyclopedia complete with one click.",
                      cmd=lambda p: [PY, KNOW, "--update", _dom(p)]),
-    "k_new": dict(section="5", name="What do the new books add?", duration="1–2 min", vpn=True, params=["domain"],
+    "k_new": dict(section="7", name="What do the new books add?", duration="1–2 min", vpn=True, params=["domain"],
                    what="Compares chapters of books added since the encyclopedia was made with the existing topics: "
                        "🆕 missing topics and 🔄 pages worth refreshing. Changes nothing.",
                    when="After adding books (and removing duplicates).", why="Tells you whether the encyclopedia needs updating.",
                    cmd=lambda p: [PY, KNOW, "--new-topics", _dom(p)]),
-    "k_new_apply": dict(section="5", name="Apply: add topics + mark pages to refresh", duration="1–2 min", vpn=True, params=["domain"],
+    "k_new_apply": dict(section="7", name="Apply: add topics + mark pages to refresh", duration="1–2 min", vpn=True, params=["domain"],
                          confirm="Adds the suggested new topics to the topic map and marks pages for refresh "
                                  "(Qwen evaluates again). Afterwards run “Write missing topics”. Continue?",
                          what="Same as above, but writes the new topics into the map and marks pages for rewriting.",
                          when="When you agree with the suggestion.", why="Preparation for “Write missing topics”.",
                          cmd=lambda p: [PY, KNOW, "--new-topics", _dom(p), "--apply"]),
-    "k_all": dict(section="5", name="Write missing topics", duration="~2–3 min per topic", vpn=True, params=["domain"], stages="knowledge",
+    "k_all": dict(section="7", name="Write missing topics", duration="~2–3 min per topic", vpn=True, params=["domain"], stages="knowledge",
                   what="Writes all unfinished and marked topics (others are skipped) and tests the code examples.",
                   when="After “Apply”, or after a new topic map.", why="Completes the encyclopedia.",
                   cmd=lambda p: [PY, KNOW, "--all", _dom(p)]),
-    "k_topic": dict(section="5", name="Rewrite one topic", duration="1–3 min", vpn=True, params=["domain", "topic"], stages="knowledge",
+    "k_topic": dict(section="7", name="Rewrite one topic", duration="1–3 min", vpn=True, params=["domain", "topic"], stages="knowledge",
                    what="Rewrites the selected topic from the current state of the database (old page is replaced).",
                    when="When a page has an error, or books about exactly this topic were added.", why="Targeted refresh.",
                    cmd=lambda p: [PY, KNOW, "--topic", _dom(p), _topic(p, _dom(p)), "--force"]),
-    "k_test_code": dict(section="5", name="Re-test code on all pages", duration="10–30 min", vpn=True, params=["domain"],
+    "k_test_code": dict(section="7", name="Re-test code on all pages", duration="10–30 min", vpn=True, params=["domain"],
                   what="Runs every ```python example (in Docker if enabled); broken ones go to Qwen for a fix.",
                   when="After changing the Docker image or the test rules.", why="So the examples really work.",
                   cmd=lambda p: [PY, KNOW, "--test-code", _dom(p)]),
-    "k_map": dict(section="5", name="New topic map (domain without encyclopedia)", duration="2–3 min", vpn=True, params=["domain", "count"],
+    "k_map": dict(section="7", name="New topic map (domain without encyclopedia)", duration="2–3 min", vpn=True, params=["domain", "count"],
                    confirm="This creates a NEW topic map. If the domain already has a map and pages, the old map is overwritten "
                            "(manual edits are lost). For a domain that already has an encyclopedia use “What do the new books add?”. Continue?",
                    what="Qwen builds the list of topics (table of contents) from the chapter titles of all books in the domain.",
                    when="Only for a domain that has no encyclopedia yet (AI, Linux, …).", why="First step of an encyclopedia.",
                    cmd=lambda p: [PY, KNOW, "--map", _dom(p), "--topics", str(_int(p, "count", 10, 300, 40)), "--force"]),
     # 6 – checks
-    "l_all": dict(section="6", name="Export + cards + Anki (one click)", duration="~20–40 s per page (first time), then only changed pages",
+    "l_all": dict(section="7", name="Encyclopedia → export + cards + Anki (one click)", duration="~20–40 s per page (first time), then only changed pages",
                   vpn=True, params=["domain"],
                   what="All three below: export file, Qwen writes cards for new/changed pages, builds the Anki package.",
                   when="After the encyclopedia of a domain is written or updated.", why="Everything ready for learning with one click.",
                   cmd=lambda p: [PY, LEARN, "--all", _dom(p)],
                   file_fn=lambda p: f"{DOCS.name}/{KNOWLEDGE.name}/{p.get('domain', '')}/_export/{p.get('domain', '')}_all.md"),
-    "l_export": dict(section="6", name="Export the domain to one file", duration="seconds", params=["domain"],
+    "l_export": dict(section="7", name="Export the domain to one file", duration="seconds", params=["domain"],
                      what="All pages of the encyclopedia into _export\\: <domain>_knowledge.json, <domain>_knowledge.db (SQLite with "
                           "full-text search), <domain>_all.md (everything in one file) and the figures.",
                      when="After writing/updating the encyclopedia.", why="One clean knowledge base per domain for other tools.",
                      cmd=lambda p: [PY, LEARN, "--export", _dom(p)],
                      file_fn=lambda p: f"{DOCS.name}/{KNOWLEDGE.name}/{p.get('domain', '')}/_export/{p.get('domain', '')}_all.md"),
-    "l_cards": dict(section="6", name="Make flash cards (Qwen)", duration="~20–40 s per page; unchanged pages are skipped", vpn=True,
+    "l_cards": dict(section="7", name="Encyclopedia → flash cards (Qwen)", duration="~20–40 s per page; unchanged pages are skipped", vpn=True,
                     params=["domain"],
                     what="Qwen writes ~12 cards per page: question/answer and fill-in-the-blank. Code cards use the REAL output of the example.",
                     when="After the encyclopedia changes. Only new or changed pages are redone.", why="Learning material from the merged knowledge.",
                     cmd=lambda p: [PY, LEARN, "--cards", _dom(p)]),
-    "l_anki": dict(section="6", name="Build the Anki package", duration="seconds", params=["domain"],
+    "l_anki": dict(section="7", name="Build the Anki package", duration="seconds", params=["domain"],
                    what="Builds _export\\<domain>_cards.apkg – decks Knowledge::<domain>::<section>. Double-click to import into Anki.",
                    when="After making cards. Importing again updates the cards and keeps your review history.", why="Study in Anki (PC and phone).",
                    cmd=lambda p: [PY, LEARN, "--anki", _dom(p)]),
-    "l_status": dict(section="6", name="Cards status", duration="seconds", params=["domain"],
+    "l_status": dict(section="7", name="Cards status", duration="seconds", params=["domain"],
                      what="How many pages have cards and which changed since.", when="Any time.", why="Overview.",
                      cmd=lambda p: [PY, LEARN, "--status", _dom(p)]),
-    "d_run": dict(section="7", name="Distil a domain (all steps)", duration="hours – resumable; Stop any time", vpn=True,
+    "d_run": dict(section="5", name="Distil a domain (all steps)", duration="hours – resumable; Stop any time", vpn=True,
                   confirm="Destileria reads EVERY part of every book of this domain with Qwen (many thousands of calls) and runs "
                           "the examples in Docker. It takes hours; you can stop it any time and it continues. Continue?",
                   what="1 extract items from every chunk (repeated text skipped) · 2 merge the same item from all books · 3 the model "
@@ -318,18 +318,27 @@ ACTIONS = {
                   params=["domain", "profile"],
                   cmd=lambda p: [PY, DISTILL, "--run", _dom(p)] + _prof(p),
                   file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/000_Index.md"),
-    "d_try": dict(section="7", name="Try Destileria on a sample (200 chunks)", duration="20–60 min", vpn=True,
+    "d_try": dict(section="5", name="Try Destileria on a sample (200 chunks)", duration="20–60 min", vpn=True,
                   params=["domain", "profile"],
                   what="Reads only 200 chunks spread over all books of the domain, then merges, checks, links and writes the pages "
                        "and cards – to see what the profile produces before the full run. The full run later continues from here.",
                   when="Before the first full run of a domain, or after editing its profile.", why="See the result in minutes, not days.",
                   cmd=lambda p: [PY, DISTILL, "--run", _dom(p), "--sample", "200"] + _prof(p),
                   file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/000_Index.md"),
-    "d_status": dict(section="7", name="Destileria status", duration="seconds", params=["domain"],
+    "d_cards": dict(section="6", name="Anki cards from Destileria", duration="~1 min per 100 items (first time); then only new items", vpn=True,
+                    params=["domain"],
+                    what="Splits every distilled item into 1–4 small cards with one fact each (question → short answer, or fill in "
+                         "the blank), adds \"what does this print?\" cards for tested examples, in the learning order (basics first), "
+                         "and builds <domain>_destileria.apkg.",
+                    when="After a Destileria run (the full run does this at its end too). Again after new books were distilled.",
+                    why="Small cards are remembered, big ones are not. Re-importing keeps your Anki review history.",
+                    cmd=lambda p: [PY, DISTILL, "--step", "cards", _dom(p)],
+                    file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/{p.get('domain', '')}_destileria.apkg"),
+    "d_status": dict(section="5", name="Destileria status", duration="seconds", params=["domain"],
                      what="How many chunks are read, how many items, how many examples ran, audit coverage.", when="Any time.",
                      why="Overview.", cmd=lambda p: [PY, DISTILL, "--status", _dom(p)],
                      file_fn=lambda p: f"{DOCS.name}/_Destileria/{p.get('domain', '')}/review.md"),
-    "d_image": dict(section="7", name="Build the bash test image (destileria-bash)", duration="3–10 min, once",
+    "d_image": dict(section="5", name="Build the bash test image (destileria-bash)", duration="3–10 min, once",
                     what="Ubuntu with the usual tools and sample files – bash/Linux examples are run in it.",
                     when="Once, before the first Destileria run.", why="Without it bash examples are not checked.",
                     cmd=lambda p: [PY, DISTILL, "--build-image"]),
@@ -592,22 +601,25 @@ def compute_status() -> dict:
     if total - cleaned > 0 and not waiting:
         rec.append(("3", f"{total - cleaned} Markdown files are not cleaned with the latest rules → “Clean up existing Markdown”.", "clean"))
     for z in rows:
-        if not z["has_map"] and z["books"] >= 10:
-            rec.append(("5", f"{z['domain']}: {z['books']} books but no encyclopedia yet → “New topic map” "
-                             f"(about {max(20, min(60, z['books'] // 2 + 15))} topics).", "k_map"))
+        dd = DOCS / "_Destileria" / z["domain"]
+        items_f, apkg_d = dd / "items.json", dd / f"{z['domain']}_destileria.apkg"
+        if z["books"] >= 5 and not items_f.exists():
+            rec.append(("5", f"{z['domain']}: {z['books']} books, not distilled yet → “Try Destileria on a sample”, then the full run.", "d_try"))
+        elif items_f.exists() and (not apkg_d.exists() or items_f.stat().st_mtime > apkg_d.stat().st_mtime + 60):
+            rec.append(("6", f"{z['domain']}: Destileria has new or changed items → “Anki cards from Destileria”.", "d_cards"))
         if z["has_map"] and z.get("new_books"):
-            rec.append(("5", f"{z['domain']}: {z['new_books']} new books since the encyclopedia was made → “Update encyclopedia”.", "k_update"))
+            rec.append(("7", f"{z['domain']}: {z['new_books']} new books since the encyclopedia was made → “Update encyclopedia”.", "k_update"))
         if z["has_map"] and z["topic"] - z["done"] > 0:
-            rec.append(("5", f"{z['domain']}: {z['topic'] - z['done']} topics not written yet → “Write missing topics”.", "k_all"))
+            rec.append(("7", f"{z['domain']}: {z['topic'] - z['done']} topics not written yet → “Write missing topics”.", "k_all"))
         if z.get("has_map") and z.get("done") and z.get("topic") == z.get("done"):
             apkg = KNOWLEDGE / z["domain"] / "_export" / f"{z['domain']}_cards.apkg"
             pages = list((KNOWLEDGE / z["domain"]).glob("[0-9][0-9][0-9]_*.md"))
             if not apkg.exists() or any(p.stat().st_mtime > apkg.stat().st_mtime for p in pages):
-                rec.append(("6", f"{z['domain']}: encyclopedia is complete – "
+                rec.append(("7", f"{z['domain']}: encyclopedia is complete – "
                             + ("cards/export are older than the pages" if apkg.exists() else "no Anki cards yet")
                             + " → “Export + cards + Anki”.", "l_all"))
     if not [x for x in rec if x[0] != "!"]:
-        rec.append(("✓", "Everything is up to date. Next: add new books, or create an encyclopedia for a domain that has none (step 5).", ""))
+        rec.append(("✓", "Everything is up to date. Next: add new books, or distil a domain with Destileria (step 5) and make its cards (step 6).", ""))
     return {"time": datetime.now().strftime("%H:%M:%S"), "waiting": waiting, "done_in_input": done_in_input,
             "md_total": total, "md_cleaned": cleaned, "disk_gb": disk_gb, "knowledge": rows, "qwen": qwen,
             "docker": docker, "next_steps": [{"step": k, "text": t, "action": a} for k, t, a in rec], "settings": s}

@@ -32,3 +32,7 @@ questions: What exactly is defined or measured, and how is it calculated? What a
 - Check formulas and the arithmetic of every example (pip value, lot size, margin, risk-reward).
 - Flag guaranteed-profit or win-rate claims without evidence, and strategies without a stop-loss or risk rule.
 - Flag outdated market facts (trading hours, regulation limits such as maximum leverage, broker practices).
+
+## ROLE: CARDMAKER
+- Calculation items: one card with the formula (cloze), one with a worked number example.
+- Strategy items: separate cards for entry, exit/stop and the market condition.

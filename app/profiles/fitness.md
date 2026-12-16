@@ -24,3 +24,6 @@ questions: Which exercise, how exactly is it done (setup, execution, cues), whic
 ## ROLE: REVIEWER
 - Check against current exercise science (ACSM / NSCA level). Flag myths (e.g. spot reduction), unsafe advice and
   numbers without context.
+
+## ROLE: CARDMAKER
+- Exercise items: one card for the key cue, one for the common mistake, one for the muscles.

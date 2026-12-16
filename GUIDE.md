@@ -606,7 +606,7 @@ built (the panel runs one job at a time).
 | 5 Coverage | Every chunk has a status (*extracted*, *duplicate*, *no knowledge*, *error*). A random 5 % of the read chunks is checked again: "is everything from this text in the base?" – missing items are added; the result is a percentage. |
 | 6 Links | The LLM connects the items: **needs first** (prerequisite), **alternative**, **replaced by** (outdated → current), **part of**, **see also**. Only links to items that exist are kept. It also finds **the same knowledge under two keys** and merges them (the old key is remembered in `aliases.json`, so later books still confirm it). |
 | 7 Write | Topics are grouped into sections and put in a **learning path**: a topic comes after the topics its items need; otherwise sections go from basics to advanced (`sections.json`, level 1–5, editable). → `pages\NNN_topic.md` (NNN = place in the path), `000_Index.md` (learning path + by section), `map.md` (diagram of the domain, Mermaid – VS Code / GitHub show it). Every item shows its books, its links, ✅ when the example ran, ⚠ when outdated. `review.md` lists what needs your decision. |
-| 8 Cards | Cards in the learning order. One card per item (question → answer + example as a picture + real output) and a "what does this print?" card for short verified examples → `Linux_destileria.apkg` (decks `Destileria::Linux::<section>`). Re-importing updates cards and keeps your review history. |
+| 8 Cards | Every item is split by the LLM (role CARDMAKER) into **1–4 small cards, one fact each** – question → short answer, or fill in the blank – plus "what does this print?" cards for tested examples; in the learning order; `<domain>_destileria.apkg`. Cached per item (`cards_cache.json`): a new run only asks for new or changed items, and Anki keeps the review history. Panel step 6 runs only this step. |
 
 **Roles and rules:** `destileria_rules.md` holds the general rules and the roles EXTRACTOR, MERGER, REVIEWER, LINKER,
 TESTER, AUDITOR for every domain (one piece of knowledge per item, never invent, newer wins …).
@@ -633,6 +633,8 @@ distillation; it continues where the sample stopped.
 
 Files: `Documents\_Destileria\<domain>\` – `items.json` (the knowledge base), `ledger.jsonl` (status of every chunk),
 `coverage.json`, `pages\`, `000_Index.md`, `map.md`, `review.md`, `profile.json`, `_cards\`, `<domain>_destileria.apkg`.
+**Order in the panel:** 5 Destileria → 6 Anki cards from Destileria → 7 encyclopedia (optional quick overview with its own cards).
+
 Settings: `DISTILL_PARALLEL` (8 Qwen calls at once), `DISTILL_GLEAN` (1 = second look, 0 = off; about twice the extract time), `DISTILL_LANGUAGE` (English), `DISTILL_AUDIT_PCT` (5),
 `DISTILL_CHUNK_CHARS` (3500).
 When the result is checked and good, the `.md` books and the RAG database can go to an archive (ZIP) – keep the archive,

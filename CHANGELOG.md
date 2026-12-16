@@ -14,7 +14,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Destileria **second look** at every chunk (finds what the first pass missed), **merging of the same knowledge under two keys** (aliases keep later confirmations), **off-topic** items kept out of pages/cards, unified topic spelling and kinds, sections ordered from basics to advanced in the learning path.
 - `--sample N` and the panel button *Try Destileria on a sample* for a quick trial run; `--profiles` lists profiles and domains.
 
+- **Small cards** from Destileria: every item is split into 1–4 one-fact cards (new CARDMAKER role, per-profile card hints), cached per item.
+
 ### Changed
+- Panel order: 5 Destileria → 6 Anki cards from Destileria → 7 encyclopedia (optional).
 - `destileria_rules.md` is domain-neutral; tech-specific rules moved to `profiles/tech.md`.
 - `rerank_qwen.py` is now a thin wrapper around `rerank.py` (old Jan settings keep working).
 
