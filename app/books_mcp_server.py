@@ -1639,9 +1639,15 @@ def clean_existing(domain: str = "", limit: int = 0, use_llm: bool = True, force
     if clean_md is None:
         return "❌ clean_md.py not found next to the script"
     root = OUTPUT_DIR / domain if domain else OUTPUT_DIR
-    files = sorted(p for p in root.rglob("*.md") if "_Knowledge" not in p.parts and not p.name.startswith("_"))
+    # only books: generated output (_Knowledge, _Destileria, …) lives in folders starting with "_"
+    files = sorted(p for p in root.rglob("*.md")
+                   if not any(x.startswith("_") for x in p.relative_to(OUTPUT_DIR).parts))
     todo = []
-    for p in files:
+    say = echo or (lambda m: print(m, flush=True))
+    say(f"🔎 checking {len(files)} books for what needs cleaning (1–3 min) …")
+    for i, p in enumerate(files, 1):
+        if i % 100 == 0:
+            say(f"   {i}/{len(files)} checked · {len(todo)} need work")
         with contextlib.suppress(Exception):
             with p.open(encoding="utf-8", errors="replace") as f:
                 head = f.read(600)

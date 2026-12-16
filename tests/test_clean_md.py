@@ -113,3 +113,19 @@ def test_text_check_ignores_other_scripts_and_formula_letters():
     import text_check as t
     r = t.check_text("Это книга о Docker и контейнерах. Variables a b c d and x y z w are fine.\n" * 5)
     assert r["counts"].get("garbage", 0) == 0 and r["counts"].get("letter_spaced", 0) == 0
+
+
+def test_clean_existing_skips_generated_folders(tmp_path, monkeypatch):
+    import books_mcp_server as b
+    docs = tmp_path / "Documents"
+    for d in ("Forex", "_Destileria/Forex/pages", "_Knowledge/Forex"):
+        (docs / d).mkdir(parents=True)
+    (docs / "Forex" / "book.md").write_text("Some text per‐ sonal here, personal.\n", encoding="utf-8")
+    (docs / "_Destileria" / "Forex" / "pages" / "001_x.md").write_text("generated per‐ sonal\n", encoding="utf-8")
+    (docs / "_Knowledge" / "Forex" / "t.md").write_text("generated per‐ sonal\n", encoding="utf-8")
+    monkeypatch.setattr(b, "OUTPUT_DIR", docs)
+    monkeypatch.setattr(b, "ARCHIVE", tmp_path / "orig.zip")
+    out = b.clean_existing(use_llm=False, echo=lambda m: None)
+    assert "Cleaned: 1" in out or "1/1" in out or "Cleaned" in out
+    assert "‐" in (docs / "_Destileria" / "Forex" / "pages" / "001_x.md").read_text(encoding="utf-8")
+    assert "‐" in (docs / "_Knowledge" / "Forex" / "t.md").read_text(encoding="utf-8")
