@@ -33,21 +33,28 @@ def _words(t: str) -> set:
     return set(re.findall(r"[^\W\d_]{4,}|\d{2,}", t.lower()))
 
 
+def _is_file(p: Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:                                   # odd path from another computer: just "no"
+        return False
+
+
 def find_book(book: str, docs: Path = DOCS):
     """A path from the RAG database (any computer), a path relative to Documents, or part of the file name."""
     if not book:
         return None
     p = Path(book)
-    if p.is_file():
+    if _is_file(p):
         return p
     parts = re.split(r"[\\/]", book)
     for i in range(len(parts)):                       # old absolute path -> the same file below Documents here
         if parts[i].lower() in ("documents", "dokumenti"):
             cand = docs.joinpath(*parts[i + 1:])
-            if cand.is_file():
+            if _is_file(cand):
                 return cand
     cand = docs / book
-    if cand.is_file():
+    if _is_file(cand):
         return cand
     want = re.sub(r"[^a-z0-9]+", "", Path(parts[-1]).stem.lower())
     hits = [f for f in docs.rglob("*.md") if want and want in re.sub(r"[^a-z0-9]+", "", f.stem.lower())]
