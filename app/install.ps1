@@ -22,6 +22,8 @@ try { $py = (& py -3 -c "import sys; print(sys.executable)" 2>$null) } catch {}
 if (-not $py) { try { $py = (& python -c "import sys; print(sys.executable)" 2>$null) } catch {} }
 if ($py) {
     OK "Python: $py"
+    $pv = (& $py -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
+    if ($pv -and [version]$pv -ge [version]"3.15") { WARN "Python ${pv}: works, but 3.12 or 3.13 is safer (onnxruntime has no 3.15 wheels yet)" }
     & $py -m pip install --upgrade -r "$APP\requirements.txt"
     if ($LASTEXITCODE -eq 0) { OK "Python packages installed" } else { WARN "pip install failed – see the error above" }
 } else {
@@ -105,6 +107,10 @@ Write-Host @"
     Env:        JAN_API_URL=$env:JAN_API_URL
                 JAN_MODEL=$env:JAN_MODEL
 
+  filesystem   (STDIO)
+    Command:    npx
+    Arguments:  -y   @modelcontextprotocol/server-filesystem   $MCP\Documents
+
   Local-Rag    (STDIO)
     Command:    npx
     Arguments:  -y   mcp-local-rag
@@ -115,4 +121,8 @@ Write-Host @"
                 RAG_DTYPE=q8
 
 "@
+if ($py -and (Test-Path "$MCP\MOVE_INFO.json")) {
+    TITLE "Moved from another computer – checking"
+    & $py "$APP\move_pc.py" --check
+}
 Write-Host "Done. Details: GUIDE.md (chapter 'Moving to another computer')." -ForegroundColor Cyan

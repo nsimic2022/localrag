@@ -9,7 +9,7 @@ Default model: multilingual-e5-large (GUIDE 15)
                                  # estimates how long the whole database will take
   py build_rag_db.py            # builds/continues RAG_DB (days; Ctrl+C / Stop any time, it continues)
   py build_rag_db.py --domain Python  # only one domain (others can follow later, same database)
-  --gpu (or env RAG_DEVICE=dml)        # embed on the Intel/AMD GPU through DirectML instead of the CPU
+  --gpu (or env RAG_DEVICE=dml)        # embed on the GPU (NVIDIA/AMD/Intel) through DirectML instead of the CPU
 
 Uses one long-running mcp-local-rag process (the model is loaded once), stops by itself if the disk gets full,
 refuses to mix two different models in one database.
@@ -32,9 +32,19 @@ sys.path.insert(0, str(APP_DIR))
 from embedding_benchmark import Rag  # noqa: E402  (same small MCP client)
 
 MODEL = os.environ.get("RAG_MODEL_NAME", "Xenova/multilingual-e5-large")
-DEVICE = "dml" if "--gpu" in sys.argv else os.environ.get("RAG_DEVICE", "cpu")   # dml = Intel/AMD GPU through DirectML
-# int8 (q8) is fastest on the CPU; GPUs (DirectML) handle int8 badly but fp16 well
-DTYPE = os.environ.get("RAG_DTYPE") or ("fp16" if DEVICE == "dml" else "q8")
+DEVICE = "dml" if "--gpu" in sys.argv else os.environ.get("RAG_DEVICE", "cpu")   # dml = any Windows GPU (NVIDIA/AMD/Intel) through DirectML
+# int8 (q8) is fastest on the CPU; GPUs (DirectML) are often faster with fp16 – but a database never mixes precisions,
+# so an existing database keeps its own (RAG_DB\_model.json); only a NEW database picks fp16 for the GPU.
+def _existing_dtype():
+    db = Path(os.environ.get("RAG_DB_PATH") or (APP_DIR.parent if APP_DIR.name.lower() == "app" else APP_DIR) / "RAG_DB")
+    try:
+        return json.loads((db / "_model.json").read_text(encoding="utf-8")).get("RAG_DTYPE")
+    except Exception:
+        return None
+
+
+DB_DTYPE = _existing_dtype()
+DTYPE = os.environ.get("RAG_DTYPE") or DB_DTYPE or ("fp16" if DEVICE == "dml" else "q8")
 MIN_FREE_GB = float(os.environ.get("MIN_FREE_GB", "8"))
 
 
@@ -128,16 +138,17 @@ def _ingest_one(rag: Rag, p: Path) -> int:
     raise last
 
 
-def proba():
-    db = (MCP / "Reports" if (MCP / "Reports").exists() or not (MCP / "_reports").exists() else MCP / "_reports") / f"rag_speed_test_{datetime.now():%Y%m%d_%H%M%S}"
+def proba(dtype: str = ""):
+    dtype = dtype or DTYPE
+    db = (MCP / "Reports" if (MCP / "Reports").exists() or not (MCP / "_reports").exists() else MCP / "_reports") / f"rag_speed_test_{DEVICE}_{dtype}_{datetime.now():%Y%m%d_%H%M%S}"
     books = sorted((p for p in all_md() if 300_000 < p.stat().st_size < 900_000), key=lambda p: p.stat().st_size)
     books = [books[len(books) // 3], books[2 * len(books) // 3]] if len(books) >= 3 else books[:2]
     if not books:
         raise SystemExit("No suitable books in Documents.")
-    say(f"🧪 Test: model {MODEL} ({DTYPE}, {DEVICE}) – 2 books into {db}")
+    say(f"🧪 Test: model {MODEL} ({dtype}, {DEVICE}) – 2 books into {db}")
     say("   First run downloads the model (~600 MB–2 GB) into Models\\ – that can take a while.")
     t0 = time.time()
-    rag = Rag(db, {"MODEL_NAME": MODEL, "RAG_DTYPE": DTYPE}, DEVICE)
+    rag = Rag(db, {"MODEL_NAME": MODEL, "RAG_DTYPE": dtype}, DEVICE)
     try:
         mb = sec = chunks = 0.0
         for i, b in enumerate(books, 1):
@@ -229,6 +240,16 @@ if __name__ == "__main__":
         except Exception:
             pass
     if "--test" in sys.argv or "--proba" in sys.argv:
-        proba()
+        if DEVICE == "dml" and not os.environ.get("RAG_DTYPE"):
+            # the GPU: first the precision of the existing database (usable at once for new books),
+            # then fp16 (usually faster on a GPU, but only for a NEW database)
+            for i, dt in enumerate(dict.fromkeys([DB_DTYPE or "q8", "fp16"])):
+                say(("\n" if i else "") + f"===== GPU with {dt}" + (" – the precision of your RAG database" if dt == DB_DTYPE
+                                                                   else " – only for a new database") + " =====")
+                proba(dt)
+            say("\n➡ Compare the chunks/s with the CPU test. GPU with the database precision faster → ⚙ Settings → "
+                "Embedding runs on → GPU. fp16 much faster → only worth it for a new database (Build into another folder).")
+        else:
+            proba()
     else:
         build()

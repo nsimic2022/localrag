@@ -53,6 +53,7 @@ BUILD_DB = str(APP / "build_rag_db.py")
 RERANK = str(APP / "rerank.py")
 LEARN = str(APP / "learn.py")
 DISTILL = str(APP / "destileria.py")
+MOVE = str(APP / "move_pc.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
 
 # ---------------------------------------------------------------------------
@@ -256,12 +257,12 @@ ACTIONS = {
                          "measures speed and estimates how long the whole new database will take and how big it will be.",
                      when="Before building the new database.", why="Checks that the model works on this computer and gives real numbers.",
                      stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test"]),
-    "db_speed_test_gpu": dict(section="4", name="Speed test on the Intel GPU (DirectML)", duration="5–20 min",
-                     what="The same 2-book test, but the model runs on the GPU (Intel/AMD/NVIDIA via DirectML) (fp16 – GPUs are slow with int8) instead of the CPU. "
-                         "The first run downloads the fp16 model (~1.1 GB). Compare the "
-                         "chunks/s with the CPU test: if the GPU is clearly faster, set ⚙ Settings → Embedding runs on → Intel GPU "
-                         "before building the database.",
-                     when="After the CPU speed test.", why="The CPU does ~1.5 chunks/s with this big model – the GPU may be several times faster.",
+    "db_speed_test_gpu": dict(section="4", name="Speed test on the GPU (NVIDIA/AMD/Intel, DirectML)", duration="10–40 min",
+                     what="The same 2-book test with the model on the graphics card, twice: (1) in the precision of your RAG "
+                          "database (q8) – usable at once for new books, nothing rebuilt; (2) in fp16 – often faster on a GPU, "
+                          "but only for a NEW database. Compare the chunks/s with the CPU test.",
+                     when="On a computer with a strong graphics card (e.g. NVIDIA 16 GB), after the CPU speed test.",
+                     why="If (1) is clearly faster: ⚙ Settings → Embedding runs on → GPU, and every new book is embedded on the GPU.",
                      stages="rag", cmd=lambda p: [PY, BUILD_DB, "--test", "--gpu"]),
     "db_build": dict(section="4", name="Build the RAG database (multilingual-e5-large)", duration="days – runs in the background, resumable", stages="rag",
                      confirm="Builds MCP\\RAG_DB from all Markdown in Documents with multilingual-e5-large. This takes days; "
@@ -436,6 +437,32 @@ ACTIONS = {
                          "re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
                      when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
                      cmd=lambda p: [PY, BENCH, "--dml"], file=f"{REPORTS.name}/embedding_benchmark.md"),
+    "move_prepare": dict(section="8", name="Prepare for moving to another computer", duration="1–2 min",
+                         what="Counts every folder, notes where the MCP folder is and reads the RAG database, then writes "
+                              "MOVE_INFO.json and Reports\\move_prepare.md: the exact copy command for the USB stick, how big it "
+                              "must be, and what to install on the new computer. Changes nothing.",
+                         when="On the OLD computer, right before copying.",
+                         why="So the new computer can check that everything arrived, and nothing has to be redone.",
+                         cmd=lambda p: [PY, MOVE, "--prepare"], file=f"{REPORTS.name}/move_prepare.md"),
+    "move_check": dict(section="8", name="Check this computer after moving", duration="1–2 min",
+                       what="Python and packages, Node.js, Tesseract, NVIDIA GPU, every folder (compared with the old computer), "
+                            "the search model, and whether the RAG database points into THIS folder. Ends with a short to-do list.",
+                       when="On the NEW computer, after install.ps1.", why="Read-only – changes nothing.",
+                       cmd=lambda p: [PY, MOVE, "--check"], file=f"{REPORTS.name}/move_check.md"),
+    "move_fix": dict(section="8", name="Fix paths after moving", duration="seconds to a minute",
+                     confirm="Rewrites the book paths stored in the RAG database (and in the Destileria / Knowledge state "
+                             "files) from the old folder to this one. Nothing is re-embedded or deleted; it can be undone "
+                             "(Undo path fix). Close Jan first. Continue?",
+                     what="Only needed when the MCP folder is at a DIFFERENT path than on the old computer. The RAG database "
+                          "stores the full path of every book; this changes only those paths – seconds instead of days of rebuilding.",
+                     when="When 'Check this computer after moving' says so.",
+                     why="Without it every book looks new to 'Build the RAG database'.",
+                     cmd=lambda p: [PY, MOVE, "--fix-paths"]),
+    "move_undo": dict(section="8", name="Undo path fix", duration="seconds",
+                      confirm="Puts the RAG database and the state files back as they were before the last path fix. Continue?",
+                      what="Restores the previous version of the RAG database and the backed-up state files (Logs\\move_backup).",
+                      when="Only if the path fix went wrong.", why="Every change can be taken back.",
+                      cmd=lambda p: [PY, MOVE, "--undo-paths"]),
     "docker_build": dict(section="8", name="Build / rebuild Docker image", duration="3–15 min",
                          what="docker build -t knowledge-code docker_code (packages for code testing).",
                          when="First time, or when the Dockerfile changes.", why="Without the image, code tests cannot run in a container.",
@@ -986,7 +1013,7 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
   <label>RAG database folder (RAG_DB_PATH) – empty = MCP\RAG_DB</label><input id="s_db" placeholder="(default: MCP\RAG_DB)">
   <label>Embedding model (RAG_MODEL_NAME) – empty = Xenova/multilingual-e5-large. Must match the model the database was built with.</label><input id="s_model_rag" placeholder="(default: Xenova/multilingual-e5-large)">
   <label>Model precision (RAG_DTYPE) – empty = automatic (q8 on CPU, fp16 on GPU, then whatever the database was built with)</label><input id="s_dtype" placeholder="(automatic)">
-  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">Intel GPU (DirectML, fp16) – only if the GPU speed test was faster</option></select>
+  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">GPU – NVIDIA/AMD/Intel (DirectML) – only if the GPU speed test was faster</option></select>
   <label>Add converted / cleaned books to the RAG database automatically (RAG_AUTO_INGEST)</label><select id="s_rag"><option value="1">on – books are searchable in Jan right away</option><option value="0">off – only Markdown (faster; build the database later)</option></select>
   <div style="margin-top:12px;display:flex;gap:8px"><button class="run" onclick="saveSet()">Save</button><button class="lnk" onclick="document.getElementById('setm').style.display='none'">Cancel</button></div>
   <p class="sub" style="margin-top:10px">Saved in panel_podesavanja.json in the MCP folder.</p></div></div></div>

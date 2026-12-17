@@ -487,15 +487,56 @@ Knowledge: see 10.4.
 
 ## 13. Moving to another computer
 
-Copy the whole project folder – **best to the same path** (e.g. `C:\LocalRAG`). Then in that folder:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-It creates the folders, installs Python packages, checks Tesseract, Node.js and Docker, sets `JAN_API_URL`/`JAN_MODEL`, runs `--check` and **prints the exact Jan settings** for that computer. Add the three servers in Jan, start your LLM server, build the Docker image if you want it.
+Nothing is converted, cleaned, embedded or distilled again – the whole folder moves as it is.
 
-⚠️ **The RAG database stores the full path of every book.** Same path → works immediately. Different path → search works, but `--rag-missing` sees every book as new; rebuild the database (`build_rag_db.py`) or ask Claude for a path-fix command.
+**Old computer**
+1. Panel step 8 → **Prepare for moving to another computer** (or `py app\move_pc.py --prepare`).
+   Writes `MOVE_INFO.json` and `Reports\move_prepare.md` with the size and the exact copy command.
+2. Close Jan, then copy to the USB stick (exFAT or NTFS, big enough – see the report):
+   ```powershell
+   robocopy "C:\Users\<you>\Downloads\MCP" "E:\MCP" /E /R:1 /W:1 /XD __pycache__ window_profile
+   ```
 
-Not needed on the new computer: `Logs\`, `Reports\`, `Input_Done\`, `Documents\_conversion.log`. `Models\` downloads itself.
+**New computer – tools (once)**
+
+| Tool | Version | Why |
+|---|---|---|
+| Python | **3.12 or 3.13** (tick *Add to PATH*); 3.15 works but has no onnxruntime yet | all scripts |
+| Node.js | LTS | RAG database (mcp-local-rag), local reranker |
+| Tesseract OCR | 5.x, default folder | scanned books |
+| Jan | latest | chat with the books |
+| NVIDIA driver | latest | only for a local LLM |
+| Docker Desktop | optional | safe code tests |
+
+**New computer – copy and start**
+1. Copy `E:\MCP` to the **same path** as before if you can (you can create that folder even with another user name).
+   Any other place works too.
+2. `powershell -ExecutionPolicy Bypass -File <folder>\app\install.ps1` – installs the packages, makes the shortcut,
+   prints the Jan settings for THIS computer and, because `MOVE_INFO.json` is there, runs the check.
+3. Panel step 8 → **Check this computer after moving** (`move_pc.py --check`): every tool, every folder compared with
+   the old computer (incomplete copy is reported), the search model, and whether the RAG database points into this folder.
+   Report: `Reports\move_check.md`.
+4. Only if the check says so (the folder is at a different path): **Fix paths after moving** (`move_pc.py --fix-paths`,
+   `--dry-run` first if you like). It rewrites only the book paths in the RAG database and in the Destileria /
+   Knowledge state files – seconds, no rebuilding. **Undo path fix** (`--undo-paths`) puts everything back.
+5. Jan: enter the servers exactly as `install.ps1` printed them; LLM key with `setx JAN_API_KEY …` (never in a file).
+
+**Who does what on a computer with a strong graphics card (e.g. NVIDIA 16 GB)**
+
+| Work | Runs on | Setting |
+|---|---|---|
+| Thinking: code repair, Destileria, cards, encyclopedia, answers in Jan | the big Qwen on the LLM server (data centre) | `JAN_API_URL`, `JAN_MODEL`, `JAN_API_KEY` |
+| Embedding (books → RAG database, every search) | the graphics card, through DirectML | ⚙ Settings → *Embedding runs on* → GPU, after panel step 4 → *Speed test on the GPU* |
+| Local reranker | CPU (fast enough, ~1–3 s per search) | – |
+| OCR of scanned books | CPU – Tesseract has no GPU version | – (a GPU OCR such as Marker/Docling is a later option) |
+| Converting, cleaning, chunking | CPU – simple text work, a GPU would not speed it up | – |
+
+The RAG database stays in its precision (q8). The GPU test therefore measures q8 on the graphics card first – if it is
+faster, new books go to the GPU right away, nothing is rebuilt. It also measures fp16, which only pays off for a
+completely new database.
+
+Why the fix is needed: the RAG database stores the full path of every book. With a different folder the search
+still works, but `Build the RAG database` would see every book as new.
 
 ---
 
