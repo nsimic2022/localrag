@@ -5,6 +5,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Hardware check** (`app/hardware.py`, panel step 8): CPU, RAM, graphics cards and VRAM, disk, Python → per option ✅/🟡/❌/🟢 with how to switch it on; verdicts shown in ⚙ Settings.
+- **Docling PDF engine** (optional): `PDF_ENGINE=docling` or *Re-convert one book* (`--reconvert`, old Markdown moved to `MCP\Backup\reconvert`); install button gated by the hardware check; falls back to the standard engine.
+- **Page numbers in answers:** `cite.py` + Books MCP tool `find_page`; Destileria lists *Book p. N* under every item (chunk ids unchanged).
+- **Quality measurement** (`app/evaluate.py`, panel step 8): fixed question set from your books, hit@1/hit@5/MRR with and without reranker, correct page, grounded vs unsupported answers, compared with the previous run.
+- `app/jan_assistant_prompt.md`: Jan instructions for answers only from the books, with *(Book, p. N)*.
 - **Moving to another computer** (`app/move_pc.py`, panel step 8): *Prepare for moving* (counts every folder, writes `MOVE_INFO.json` and the exact USB copy command), *Check this computer after moving* (tools, packages, GPU, folders compared with the old computer, RAG database paths, to-do list), *Fix paths after moving* (rewrites only the book paths in the RAG database and the state files – no re-embedding; `--dry-run`) and *Undo path fix* (LanceDB version restore + JSON backups). `install.ps1` runs the check automatically after a move and prints the filesystem server for Jan too.
 - GPU speed test measures the database's own precision (q8) first, then fp16; works for NVIDIA/AMD/Intel through DirectML. An existing database keeps its precision automatically.
 - **Local reranker** (`app/rerank.py`): bge-reranker-v2-m3 (multilingual, int8) re-orders every search on the CPU, without the LLM server. Runs in Python (onnxruntime) or, where onnxruntime has no wheels (Python 3.15), in Node.js through the transformers.js that mcp-local-rag already installs. Falls back to the LLM reranker, then to the original order.

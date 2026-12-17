@@ -131,6 +131,8 @@ CODE_SOURCES = {".py": "python", ".sh": "bash", ".bash": "bash"}
 _EXACT_NAME_SOURCES = {".py", ".sh", ".bash", ".ipynb", ".html", ".htm"}
 # figures (diagrams, screenshots, charts) from programming books -> <book>_images\ + a link in the .md
 FIGURES = os.environ.get("FIGURES", "1") != "0"
+PDF_ENGINE = os.environ.get("PDF_ENGINE", "standard").strip().lower()    # "standard" (PyMuPDF + Tesseract) | "docling"
+DOCLING_BATCH = int(os.environ.get("DOCLING_BATCH", "20"))                # pages per Docling call (memory, progress)
 FIGURE_MIN_PX = int(os.environ.get("FIGURE_MIN_PX", "220"))      # smaller images are icons/ornaments
 FIGURE_MAX_PER_BOOK = int(os.environ.get("FIGURE_MAX_PER_BOOK", "400"))
 _CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.|Slika|Image|Diagram|Chart)\s*\d+(?:[.\-–]\d+)*[.:]?\s*.{0,160})$", re.I | re.M)
@@ -248,6 +250,7 @@ class ConversionResult:
     error: str = ""
     rag: str = ""                  # "ok" / reason why it was not added to RAG
     cleaned: str = ""              # short cleanup statistics
+    engine: str = ""               # "docling" when the Docling PDF engine made it
 
 
 # ===================================================================
@@ -343,8 +346,8 @@ def _pix_to_pil(pix):
     return Image.open(io.BytesIO(pix.tobytes("png")))
 
 
-def _detect_category(src: Path) -> str:
-    rel = src.relative_to(INPUT_DIR)
+def _detect_category(src: Path, root: Optional[Path] = None) -> str:
+    rel = src.relative_to(root or INPUT_DIR)
     folders = [p.lower() for p in rel.parts[:-1]]
     if any(f in FITNESS_FOLDERS for f in folders):
         return "fitness"
@@ -353,8 +356,8 @@ def _detect_category(src: Path) -> str:
     return "text"
 
 
-def _output_path(src: Path, category: str) -> Path:
-    rel = src.relative_to(INPUT_DIR)
+def _output_path(src: Path, category: str, root: Optional[Path] = None) -> Path:
+    rel = src.relative_to(root or INPUT_DIR)
     parent = Path(*rel.parts[:-1]) if len(rel.parts) > 1 else Path()
     stem = rel.stem
     if src.suffix.lower() in _EXACT_NAME_SOURCES:      # main.py / index.html are common names: keep the extension
@@ -916,6 +919,62 @@ class PDFConverter:
         if FIGURES and assets.exists():
             with contextlib.suppress(Exception):
                 (assets / ".vector_done").write_text(datetime.now().isoformat(timespec="seconds"), encoding="utf-8")
+
+
+# ===================================================================
+#  PDF with Docling (optional: tables, layout, better OCR – fast on an NVIDIA card)
+# ===================================================================
+
+_DOCLING = None
+
+
+def _docling():
+    """One Docling converter per process (loading its models takes a while). Models go to Models\\docling."""
+    global _DOCLING
+    if _DOCLING is None:
+        os.environ.setdefault("HF_HOME", str(RAG_CACHE_DIR / "docling"))
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+        opts = PdfPipelineOptions()
+        opts.do_ocr = os.environ.get("DOCLING_OCR", "1") == "1"         # only where a page has no text layer
+        opts.do_table_structure = True
+        with contextlib.suppress(Exception):
+            opts.table_structure_options.do_cell_matching = True
+        with contextlib.suppress(Exception):
+            try:
+                from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
+            except ImportError:
+                from docling.datamodel.pipeline_options import AcceleratorDevice, AcceleratorOptions
+            opts.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.AUTO, num_threads=os.cpu_count() or 4)
+        _DOCLING = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
+    return _DOCLING
+
+
+class DoclingConverter:
+    """Same output shape as PDFConverter: a title line, then '<!-- page N -->' + Markdown for every page."""
+
+    def convert(self, src: Path, dst: Path, category: str, res: ConversionResult, progress=None) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        conv = _docling()
+        with fitz.open(str(src)) as d:
+            if d.needs_pass:
+                raise RuntimeError("The PDF is password protected (encrypted)")
+            res.pages = len(d)
+        parts = [f"# {src.stem}\n\n_Source: {src.name} · {res.pages} pages · converted {datetime.now():%Y-%m-%d} with Docling_\n"]
+        for a in range(1, res.pages + 1, DOCLING_BATCH):
+            b = min(res.pages, a + DOCLING_BATCH - 1)
+            if progress:
+                progress(f"Docling pages {a}-{b}/{res.pages}")
+            doc = conv.convert(str(src), page_range=(a, b)).document
+            for n in range(a, b + 1):
+                md = doc.export_to_markdown(page_no=n, image_placeholder="", escape_underscores=False,
+                                            escape_html=False).strip() if n in doc.pages else ""
+                parts.append(f"\n\n<!-- page {n} -->\n{md}")
+                if len(md) >= TEXT_THRESHOLD:
+                    res.text_pages += 1
+        res.engine = "docling"
+        dst.write_text("".join(parts) + "\n", encoding="utf-8")
 
 
 # ===================================================================
@@ -1930,7 +1989,19 @@ class BookConverter:
                 _db_forget_book(src.name)
             if res.format == "pdf":
                 vision = self.vision if category == "fitness" else None
-                PDFConverter(self.ocr, vision).convert(src, tmp, category, res, progress)
+                done = False
+                if PDF_ENGINE == "docling" and category != "fitness":
+                    try:
+                        DoclingConverter().convert(src, tmp, category, res, progress)
+                        done = True
+                    except Exception as exc:          # not installed, out of memory … -> the standard engine
+                        logger.warning("Docling failed for %s (%s: %s) – standard engine instead",
+                                       src.name, type(exc).__name__, str(exc)[:200])
+                        if progress:
+                            progress(f"Docling failed ({type(exc).__name__}) – standard engine")
+                        res.text_pages = res.ocr_pages = 0
+                if not done:
+                    PDFConverter(self.ocr, vision).convert(src, tmp, category, res, progress)
             elif res.format == "epub":
                 vision = self.vision if category == "fitness" else None
                 EPUBConverter(self.ocr, vision).convert(src, tmp, category, res, progress)
@@ -1966,7 +2037,7 @@ class BookConverter:
         _append_run_log(
             f"{'OK  ' if res.success else 'FAIL'} [{category}] {res.filename} -> {dst}  "
             f"({res.pages} pages, OCR {res.ocr_pages}, screenshot-OCR {res.screenshot_ocr}, images {res.images_saved}, "
-            f"{res.duration_sec}s, RAG {res.rag or '-'}{', ' + res.cleaned if res.cleaned else ''}){'  ' + res.error if res.error else ''}"
+            f"{res.duration_sec}s{', ' + res.engine if res.engine else ''}, RAG {res.rag or '-'}{', ' + res.cleaned if res.cleaned else ''}){'  ' + res.error if res.error else ''}"
         )
         return res
 
@@ -2092,6 +2163,50 @@ def _find_input(filename: str) -> Optional[Path]:
             return f
     cands = [f for f in _list_input_files() if want and want in _norm(f.stem)]
     return cands[0] if len(cands) == 1 else None
+
+
+def reconvert_cli(args: list, force: bool = False) -> None:
+    """--reconvert "part of the name" [--engine docling|standard]: convert ONE already converted book again from its
+    original (Input_Books or Input_Done), e.g. with Docling for its tables. The old .md is moved to
+    MCP\\Backup\\reconvert\\ (nothing deleted); cleanup and RAG run as for a new book."""
+    global PDF_ENGINE
+    i = args.index("--reconvert")
+    want = args[i + 1] if i + 1 < len(args) else ""
+    if "--engine" in args and args.index("--engine") + 1 < len(args):
+        PDF_ENGINE = args[args.index("--engine") + 1].lower()
+    else:
+        PDF_ENGINE = "docling"
+    roots = [INPUT_DIR, _dir("Input_Done", "Ulaz_Gotovo")]
+    key = _norm(Path(want).stem)
+    hits = []
+    for root in roots:
+        if root.exists() and key:
+            hits += [(root, f) for f in root.rglob("*") if f.is_file() and f.suffix.lower() == ".pdf" and key in _norm(f.stem)]
+    if not hits:
+        print(f"❌ No original PDF matching '{want}' in Input_Books or Input_Done."); sys.exit(1)
+    if len(hits) > 1:
+        exact = [h for h in hits if _norm(h[1].stem) == key]
+        if len(exact) != 1:
+            print(f"❌ {len(hits)} books match '{want}' – write more of the name:")
+            for _, f in hits[:15]:
+                print(f"   {f.name}")
+            sys.exit(1)
+        hits = exact
+    root, src = hits[0]
+    cat = _detect_category(src, root)
+    dst = _output_path(src, cat, root)
+    print(f"📖 {src.relative_to(root)}  →  {dst.relative_to(OUTPUT_DIR)}   (engine: {PDF_ENGINE})", flush=True)
+    if dst.exists():
+        bk = ROOT_DIR / "Backup" / "reconvert" / f"{datetime.now():%Y%m%d_%H%M%S}" / dst.relative_to(OUTPUT_DIR)
+        bk.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(dst), str(bk))
+        print(f"   old version kept: {bk}", flush=True)
+    t0 = time.time()
+    r = BookConverter().convert_one(src, cat, dst, progress=lambda d: _status_line(d))
+    print(file=sys.stderr)
+    print(_format_report([r], 0, time.time() - t0, ""))
+    if r.success:
+        print(f"   engine used: {r.engine or 'standard'} · pages {r.pages} · RAG {r.rag or '-'}")
 
 
 # ===================================================================
@@ -2345,6 +2460,14 @@ def create_mcp_server():
         return f"🛑 Stopping after: {JOB.current}"
 
     @mcp.tool()
+    def find_page(book: str, passage: str) -> str:
+        """Book and PAGE of a passage – call it for every source you cite. 'book' = the filePath that the
+        local-rag search returned (or part of the book name), 'passage' = the found text (its first sentences
+        are enough). Answer then as: (Book title, p. N). EPUB/HTML books have no pages: the section is given."""
+        import cite
+        return cite.cite_text(cite.page_for(book, passage, OUTPUT_DIR))
+
+    @mcp.tool()
     def list_pending_books() -> str:
         """Books in Input_Books that are not converted yet, with their category (text/fitness)."""
         return pending_report(dry=True)
@@ -2502,6 +2625,8 @@ def _cli(args: List[str]) -> None:
         r = BookConverter().convert_one(src, cat, dst, progress=lambda d: _status_line(d))
         print(file=sys.stderr)
         print(_format_report([r], 0, time.time() - t0, "")); return
+    if "--reconvert" in args:
+        return reconvert_cli(args, force)
     if "--convert-all" in args or "--cli" in args:
         conv = BookConverter()
         plan = conv.plan(force=force)
@@ -2533,7 +2658,7 @@ def _cli(args: List[str]) -> None:
     print(__doc__)
 
 
-CLI_FLAGS = {"--add-figures", "--move-done", "--duplicates", "--duplicates-apply", "--rejected-report", "--clean-existing", "--clean-file", "--vision-test", "--rag-missing", "--rag-ingest-missing", "--db-test", "--describe-pending", "--export-image", "--exercises", "--check", "--pending", "--dry-run", "--convert-all", "--convert-single", "--cli", "--help", "-h"}
+CLI_FLAGS = {"--reconvert", "--engine", "--add-figures", "--move-done", "--duplicates", "--duplicates-apply", "--rejected-report", "--clean-existing", "--clean-file", "--vision-test", "--rag-missing", "--rag-ingest-missing", "--db-test", "--describe-pending", "--export-image", "--exercises", "--check", "--pending", "--dry-run", "--convert-all", "--convert-single", "--cli", "--help", "-h"}
 
 
 def main() -> None:

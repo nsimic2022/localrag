@@ -316,7 +316,8 @@ def check() -> int:
              + (f" · moved from `{info.get('root')}` on {info.get('computer')}" if info else ""), "",
              "| | What | Detail |", "|---|---|---|"] + [f"| {a} | {b} | {c} |" for a, b, c in rows]
     lines += ["", "## To do", ""] + ([f"{i}. {t}" for i, t in enumerate(todo, 1)] or ["Nothing – everything is ready."])
-    lines += ["", "Jan: enter the servers exactly as `app\\install.ps1` printed them (paths of THIS computer)."]
+    lines += ["", "Jan: enter the servers exactly as `app\\install.ps1` printed them (paths of THIS computer).",
+              "What this computer can run (GPU, Docling …): panel step 8 → 'What can this computer run?'."]
     (REPORTS / "move_check.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for a, b, c in rows:
         say(f"  {a} {b:28} {c}")

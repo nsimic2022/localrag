@@ -36,7 +36,7 @@ Everything except the LLM runs on a normal laptop CPU, and no GPU is needed. The
 
 ```mermaid
 flowchart LR
-    A[Input_Books/&lt;domain&gt;<br/>PDF · EPUB · HTML · py · ipynb] -->|books_mcp_server.py<br/>PyMuPDF · Tesseract| B[Documents/&lt;domain&gt;/*.md]
+    A[Input_Books/&lt;domain&gt;<br/>PDF · EPUB · HTML · py · ipynb] -->|books_mcp_server.py<br/>PyMuPDF · Tesseract<br/>or Docling (optional)| B[Documents/&lt;domain&gt;/*.md]
     B -->|clean_md.py<br/>rules + LLM for broken code| B
     B -->|mcp-local-rag<br/>multilingual-e5-large| C[(RAG_DB<br/>LanceDB)]
     C -->|MCP: query_documents| J[Jan / Claude Desktop / any MCP client]
@@ -157,6 +157,19 @@ LocalRAG\
 
 Only `app\`, `docs\` and the top-level files are in git. Your books and databases stay on your computer.
 
+## Fits the machine it runs on
+
+`app/hardware.py` (panel step 8 → *What can this computer run?*) reads the CPU, RAM, graphics cards and VRAM and says, per
+optional feature, whether it runs well here: embedding on the GPU (DirectML: NVIDIA/AMD/Intel), the **Docling** PDF engine
+(tables, layout, better OCR – fast with CUDA), the local reranker, a local backup LLM. Heavy features stay off on a laptop
+and are one click away on a workstation. Thinking (Destileria, cards, answers) always goes to the LLM server you configure.
+
+- **Page numbers in answers:** PDF page markers survive conversion and cleanup; the Books MCP tool `find_page` turns a
+  search hit into *(Book, p. N)*, and Destileria lists *Book p. N* under every item.
+- **Measured quality:** `app/evaluate.py` asks a fixed set of questions written from your books and reports hit@1/hit@5/MRR
+  (with and without reranker, English and Serbian), correct page, and how many answers are *confident but unsupported* –
+  compared with the previous run.
+
 ## Safety
 
 - **Books are never deleted.** Duplicates and converted originals are moved. Original Markdown is kept in `Documents\_original_md.zip`, so files can be re-cleaned when the rules improve.
@@ -170,7 +183,7 @@ LocalRAG is a tool for working with books **you own or are licensed to use**. Do
 
 ## Roadmap
 
-- Measured reliability: share of claims in the encyclopedia and Destileria output that are confirmed by the books.
+- Measured reliability of the encyclopedia and Destileria output (search and answers are measured already: `evaluate.py`).
 - A packaged portable release (zip with embedded Python).
 - macOS testing.
 

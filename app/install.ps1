@@ -121,6 +121,10 @@ Write-Host @"
                 RAG_DTYPE=q8
 
 "@
+if ($py) {
+    TITLE "What can this computer run?"
+    & $py "$APP\hardware.py"
+}
 if ($py -and (Test-Path "$MCP\MOVE_INFO.json")) {
     TITLE "Moved from another computer – checking"
     & $py "$APP\move_pc.py" --check

@@ -266,35 +266,73 @@ def books(domain: str) -> List[Path]:
     return sorted(fs, key=lambda p: (-K.book_meta(str(p))["year"], -K.book_meta(str(p))["edition"], -p.stat().st_size))
 
 
+PAGE_RE = re.compile(r"^\s*(?:<!-- (?:page|strana) (\d+) -->|--- PAGE (\d+)(?: \(OCR\))? ---)\s*$")
+PAGE_OF: Dict[str, int] = {}          # chunk id -> book page where the chunk starts (PDF books only)
+
+
 def chunks_of(p: Path) -> List[dict]:
     t = p.read_text(encoding="utf-8", errors="replace")
-    t = re.sub(r"<!--.*?-->", "", t, flags=re.S)
+    t = re.sub(r"<!--(?!\s*(?:page|strana) \d+\s*-->).*?-->", "", t, flags=re.S)
     t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"(figure: \1)", t)
-    parts, cur, size, head = [], [], 0, ""
+    lines, pages, page = t.splitlines(), [], 0
+    for k, ln in enumerate(lines):                 # page markers -> page numbers (the comment itself becomes "")
+        m = PAGE_RE.match(ln)
+        if m:
+            page = int(m.group(1) or m.group(2))
+            if ln.lstrip().startswith("<!--"):
+                lines[k] = ""
+        pages.append(page)
+    parts, cur, size, head, start = [], [], 0, "", 0
     in_code = False
-    for ln in t.splitlines():
+    for k, ln in enumerate(lines):
         if ln.strip().startswith("```"):
             in_code = not in_code
         if not in_code and re.match(r"#{1,3} \S", ln):
             if size > CHUNK_CHARS * 0.35:
-                parts.append((head, "\n".join(cur)))
+                parts.append((head, "\n".join(cur), start))
                 cur, size = [], 0
             head = ln.lstrip("# ").strip()[:120]
+        if not cur:
+            start = pages[k]
         cur.append(ln)
         size += len(ln) + 1
         if size >= CHUNK_CHARS and not in_code:
-            parts.append((head, "\n".join(cur)))
+            parts.append((head, "\n".join(cur), start))
             cur, size = [], 0
     if cur:
-        parts.append((head, "\n".join(cur)))
+        parts.append((head, "\n".join(cur), start))
     rel = str(p.relative_to(DOCS)).replace("\\", "/")
     out = []
-    for i, (h, txt) in enumerate(parts):
+    for i, (h, txt, pg) in enumerate(parts):
         if len(re.findall(r"\w+", txt)) < 40:
             continue
-        out.append({"id": hashlib.sha1(f"{rel}#{i}".encode()).hexdigest()[:16], "book": rel, "n": i,
-                    "heading": h, "text": txt.strip()})
+        cid = hashlib.sha1(f"{rel}#{i}".encode()).hexdigest()[:16]
+        if pg:
+            PAGE_OF[cid] = pg
+        out.append({"id": cid, "book": rel, "n": i, "heading": h, "text": txt.strip(), "page": pg or None})
     return out
+
+
+def _src(book: str, year: int, cid: str) -> dict:
+    d = {"book": book, "year": year, "chunk": cid}
+    if PAGE_OF.get(cid):
+        d["page"] = PAGE_OF[cid]
+    return d
+
+
+def sources_line(it: dict, n: int = 3) -> str:
+    """'Book A p. 12 · Book B p. 40 · +3 more' – where an item was found, for checking it in the book."""
+    seen, out = set(), []
+    for s in it.get("sources", []):
+        b = s.get("book", "")
+        if b in seen or it.get("origin") == "docs":
+            continue
+        seen.add(b)
+        name = re.sub(r"[_]+", " ", Path(b).stem)[:60]
+        pg = s.get("page") or PAGE_OF.get(s.get("chunk", ""))
+        out.append(name + (f" p. {pg}" if pg else ""))
+    more = len(seen) - n
+    return " · ".join(out[:n]) + (f" · +{more} more" if more > 0 else "")
 
 
 def sketch(text: str) -> List[int]:
@@ -405,7 +443,7 @@ def confirm(st: "State", key: str, book: str, year: int, cid: str) -> bool:
         if not it:
             return False
         if all(s["book"] != book for s in it["sources"]) and len(it["sources"]) < 400:
-            it["sources"].append({"book": book, "year": year, "chunk": cid})
+            it["sources"].append(_src(book, year, cid))
         return True
 
 
@@ -449,14 +487,14 @@ def add_item(st: State, it: dict, book: str, year: int, cid: str, origin: str = 
             st.items[key] = {
                 "key": key, "kind": _kind(it.get("kind")), "topic": topic,
                 "question": q, "answer": a, "examples": [ex] if ex else [], "outdated": bool(it.get("outdated")),
-                "sources": [{"book": book, "year": year, "chunk": cid}], "variants": [], "origin": origin,
+                "sources": [_src(book, year, cid)], "variants": [], "origin": origin,
                 "merged": 0, "verify": [], "flags": [],
             }
             return key
         if all(s["book"] != book for s in cur["sources"]):
-            cur["sources"].append({"book": book, "year": year, "chunk": cid})
+            cur["sources"].append(_src(book, year, cid))
         elif len(cur["sources"]) < 400:
-            cur["sources"].append({"book": book, "year": year, "chunk": cid})
+            cur["sources"].append(_src(book, year, cid))
         # different wording that may add something -> kept for the MERGE step (Qwen combines them)
         if a and len(_words(a) - _words(cur["answer"]) - _words(" ".join(v["answer"] for v in cur["variants"]))) >= 3:
             if len(cur["variants"]) < 12:
@@ -1346,6 +1384,9 @@ def _item_order(its: List[dict]) -> List[dict]:
 
 
 def step_write(st: State) -> Dict[str, Tuple[str, str]]:
+    for bk in books(st.domain):                    # page numbers also for items distilled before pages were kept
+        with contextlib.suppress(Exception):
+            chunks_of(bk)
     mp = organise(st)
     pages = st.dir / "pages"
     if pages.exists():
@@ -1397,6 +1438,9 @@ def step_write(st: State) -> Dict[str, Tuple[str, str]]:
                     rel[lk["type"]].append(f"[`{lk['to']}`]({tgt})" if tgt != fn else f"`{lk['to']}`")
             if rel:
                 L += [" · ".join(f"**{LINK_LABEL[t]}:** " + ", ".join(rel[t]) for t in LINK_TYPES if rel.get(t)), ""]
+            src = sources_line(it)
+            if src:
+                badge.append("📖 " + src)
             L += [f"<sub>{' · '.join(badge)}</sub>", ""]
         _atomic_write(pages / fn, "\n".join(L))
     index = [f"# {st.domain} – Destileria", "",

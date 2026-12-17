@@ -54,6 +54,8 @@ RERANK = str(APP / "rerank.py")
 LEARN = str(APP / "learn.py")
 DISTILL = str(APP / "destileria.py")
 MOVE = str(APP / "move_pc.py")
+HW = str(APP / "hardware.py")
+EVAL = str(APP / "evaluate.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
 
 # ---------------------------------------------------------------------------
@@ -68,6 +70,7 @@ DEFAULTS = {
     "RAG_MODEL_NAME": os.environ.get("RAG_MODEL_NAME", ""),
     "RAG_DTYPE": os.environ.get("RAG_DTYPE", ""),
     "RAG_DEVICE": os.environ.get("RAG_DEVICE", "cpu"),
+    "PDF_ENGINE": os.environ.get("PDF_ENGINE", "standard"),
 }
 
 
@@ -142,6 +145,21 @@ def _area(p) -> list:
     return ["--new-domain", name] + (["--profile", prof] if prof else [])
 
 
+def _book(p) -> str:
+    b = str(p.get("book", "")).strip()
+    if not (3 <= len(b) <= 150) or any(c in b for c in "\r\n\t\"<>|*?"):
+        raise ValueError("Book: write part of the PDF file name (at least 3 letters)")
+    return b
+
+
+def hw_options() -> list:
+    """Verdicts from the last hardware check (Reports\\hardware.json) – shown in ⚙ Settings."""
+    try:
+        return json.loads((REPORTS / "hardware.json").read_text(encoding="utf-8")).get("options", [])
+    except Exception:
+        return []
+
+
 def _books(p) -> list:
     try:
         n = int(p.get("books") or 1)
@@ -186,6 +204,16 @@ ACTIONS = {
                      when="Before you put books of a new area into Input_Books.",
                      why="Your own areas, not the author's; each area gets rules that fit it.",
                      cmd=lambda p: [PY, DISTILL] + _area(p)),
+    "reconvert": dict(section="1", name="Re-convert one book (e.g. with Docling for its tables)", duration="1–3 s per page on an NVIDIA card; CPU 5–20 s",
+                      vpn=True, params=["book"],
+                      confirm="Converts this one book again from its original PDF (Input_Books or Input_Done) with the Docling "
+                              "engine, cleans it and puts it into the RAG database again. The old Markdown is moved to "
+                              "MCP\\Backup\\reconvert (not deleted). Continue?",
+                      what="For a book whose tables or scanned pages came out badly: Docling rebuilds tables as real tables and "
+                           "reads scans better. Page numbers are kept. Falls back to the standard engine if Docling is not installed.",
+                      when="After 'Install the Docling PDF engine' (step 8), for single important books (e.g. Bulkowski).",
+                      why="Tables stay tables – Destileria and Jan then read the numbers correctly.",
+                      cmd=lambda p: [PY, BOOKS, "--reconvert", _book(p), "--engine", "docling"]),
     "pending": dict(section="1", name="List books waiting", duration="seconds",
                     what="Lists books in Input_Books that do not have their Markdown file yet.",
                     when="Before converting, to see what will be done.", why="Read-only – changes nothing.",
@@ -437,6 +465,28 @@ ACTIONS = {
                          "re-ranking, and measures hit@5 / MRR and chunks per second. The real RAG database is not touched.",
                      when="Only if you want numbers on model quality. Not needed for building RAG_DB.", why="Numbers instead of guessing.",
                      cmd=lambda p: [PY, BENCH, "--dml"], file=f"{REPORTS.name}/embedding_benchmark.md"),
+    "hw_check": dict(section="8", name="What can this computer run? (hardware check)", duration="10–30 s",
+                     what="Looks at the CPU, RAM, graphics card(s) and their memory, disk and Python, then says for every optional "
+                          "feature – GPU embedding, the Docling PDF engine, the local reranker, quality measurement, a local "
+                          "backup LLM – ✅ runs well · 🟡 possible but slow · ❌ not here · 🟢 already on, and how to turn it on.",
+                     when="On every new computer, and after a new graphics card or driver.",
+                     why="Use what the machine can do, without guessing. Read-only.",
+                     cmd=lambda p: [PY, HW], file=f"{REPORTS.name}/hardware.md"),
+    "docling_install": dict(section="8", name="Install the Docling PDF engine (tables, better OCR)", duration="5–20 min (~3 GB, once)",
+                            confirm="Installs PyTorch (with CUDA on an NVIDIA card) and Docling with pip – about 3 GB. Only runs if the "
+                                    "hardware check says this computer can run it. Continue?",
+                            what="Docling (IBM, MIT licence) reads PDF layout, rebuilds tables and OCRs scans with its own models; "
+                                 "on an NVIDIA card it is fast. Your books stay as they are – you choose per book or for all new books.",
+                            when="Once, on a computer where the hardware check shows ✅ for Docling.",
+                            why="Tables and scanned pages come out much better than with PyMuPDF + Tesseract.",
+                            cmd=lambda p: [PY, HW, "--install", "docling"]),
+    "eval_run": dict(section="8", name="Measure search & answer quality", duration="20–60 min the first time; later 10–30 min", vpn=True,
+                     what="A fixed set of test questions written from YOUR books (made once, then always the same): does the search "
+                          "find the right passage (hit@1, hit@5, MRR), is the page found, and are Qwen's answers built only on the "
+                          "found text – or does it say 'not in the books'. Every run is compared with the previous one.",
+                     when="Before and after every change: new reranker, other keyword weight, re-converted books, a new database.",
+                     why="Numbers instead of a feeling – you see at once whether a change helped or hurt.",
+                     cmd=lambda p: [PY, EVAL], file=f"{REPORTS.name}/eval_report.md"),
     "move_prepare": dict(section="8", name="Prepare for moving to another computer", duration="1–2 min",
                          what="Counts every folder, notes where the MCP folder is and reads the RAG database, then writes "
                               "MOVE_INFO.json and Reports\\move_prepare.md: the exact copy command for the USB stick, how big it "
@@ -833,7 +883,7 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/meta":
             acts = {k: {kk: vv for kk, vv in a.items() if kk not in ("cmd", "file_fn")} | {"has_file": bool(a.get("file") or a.get("file_fn"))}
                     for k, a in ACTIONS.items()}
-            return self._send(200, {"sections": SECTIONS, "actions": acts, "domains": domains(), "profiles": profiles(),
+            return self._send(200, {"sections": SECTIONS, "actions": acts, "domains": domains(), "profiles": profiles(), "hw": hw_options(),
                                     "mcp": str(MCP)})
         if u.path == "/api/status":
             return self._send(200, status(q.get("refresh") == "1"))
@@ -1014,6 +1064,8 @@ button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font
   <label>Embedding model (RAG_MODEL_NAME) – empty = Xenova/multilingual-e5-large. Must match the model the database was built with.</label><input id="s_model_rag" placeholder="(default: Xenova/multilingual-e5-large)">
   <label>Model precision (RAG_DTYPE) – empty = automatic (q8 on CPU, fp16 on GPU, then whatever the database was built with)</label><input id="s_dtype" placeholder="(automatic)">
   <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">GPU – NVIDIA/AMD/Intel (DirectML) – only if the GPU speed test was faster</option></select>
+  <label>PDF engine for new books (PDF_ENGINE)</label><select id="s_pdf"><option value="standard">standard – PyMuPDF + Tesseract (fast, any computer)</option><option value="docling">Docling – tables, layout, better OCR (needs install; fast on NVIDIA)</option></select>
+  <div id="s_hw" class="sub" style="margin-top:6px"></div>
   <label>Add converted / cleaned books to the RAG database automatically (RAG_AUTO_INGEST)</label><select id="s_rag"><option value="1">on – books are searchable in Jan right away</option><option value="0">off – only Markdown (faster; build the database later)</option></select>
   <div style="margin-top:12px;display:flex;gap:8px"><button class="run" onclick="saveSet()">Save</button><button class="lnk" onclick="document.getElementById('setm').style.display='none'">Cancel</button></div>
   <p class="sub" style="margin-top:10px">Saved in panel_podesavanja.json in the MCP folder.</p></div></div></div>
@@ -1073,6 +1125,7 @@ async function build(){
    if(ps.includes('profile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_profile"><option value="">automatic (by folder name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
    if(ps.includes('name'))pr+=`<span class="sub" style="margin:0">Name:</span><input id="p_${id}_name" placeholder="Medicine" style="width:150px">`;
    if(ps.includes('newprofile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_newprofile"><option value="__new__">✨ new profile for this area (LLM drafts it)</option><option value="">automatic (by name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
+   if(ps.includes('book'))pr+=`<span class="sub" style="margin:0">Book (part of the PDF name):</span><input id="p_${id}_book" placeholder="Encyclopedia of Chart Patterns" style="width:260px">`;
    if(ps.includes('books'))pr+=`<span class="sub" style="margin:0">Books:</span><input id="p_${id}_books" type="number" value="1" min="1" max="50" style="width:60px">`;
    if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
    const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`
@@ -1088,7 +1141,7 @@ async function build(){
 }
 async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
  $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
-function params(id){const p={};for(const k of ['domain','topic','count','profile','books','name','newprofile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
+function params(id){const p={};for(const k of ['domain','topic','count','profile','books','book','name','newprofile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
 function openView(id){const a=META.actions[id];const p=params(id);if(!p)return;
  const u=a.open.replace('{domain}',encodeURIComponent(p.domain||''));
  window.open(u,'mm_'+(p.domain||''),'width=1500,height=950');}
@@ -1155,8 +1208,11 @@ async function showLog(id,n){$('mt').textContent=n;$('mb').textContent=await api
 async function showFile(a,dom){const o=dom||($('p_'+a+'_domain')||{}).value||'';$('mt').textContent=META.actions[a].name+(o?' · '+o:'');
  $('mb').textContent=await api('/api/file?action='+a+'&domain='+encodeURIComponent(o));$('mod').style.display='flex';}
 function closeM(){$('mod').style.display='none'}
-function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('s_dev').value=s.RAG_DEVICE=='dml'?'dml':'cpu';$('setm').style.display='flex'}
-async function saveSet(){await api('/api/settings',{JAN_API_URL:$('s_url').value,JAN_MODEL:$('s_model').value,KNOWLEDGE_CODE_DOCKER:$('s_dock').value,RAG_AUTO_INGEST:$('s_rag').value,RAG_DB_PATH:$('s_db').value,RAG_MODEL_NAME:$('s_model_rag').value,RAG_DTYPE:$('s_dtype').value,RAG_DEVICE:$('s_dev').value});$('setm').style.display='none';refresh(1)}
+function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('s_dev').value=s.RAG_DEVICE=='dml'?'dml':'cpu';$('s_pdf').value=s.PDF_ENGINE=='docling'?'docling':'standard';
+ const I={yes:'✅',slow:'🟡',no:'❌',on:'🟢'};const hw=(META.hw||[]).filter(o=>o.id=='embed_gpu'||o.id=='docling');
+ $('s_hw').innerHTML=hw.length?'<b>This computer (hardware check):</b><br>'+hw.map(o=>`${I[o.verdict]||''} ${esc(o.name)} – ${esc(o.why)}`).join('<br>'):'Run step 8 → “What can this computer run?” to see what the GPU / Docling options can do here.';
+ $('setm').style.display='flex'}
+async function saveSet(){await api('/api/settings',{JAN_API_URL:$('s_url').value,JAN_MODEL:$('s_model').value,KNOWLEDGE_CODE_DOCKER:$('s_dock').value,RAG_AUTO_INGEST:$('s_rag').value,RAG_DB_PATH:$('s_db').value,RAG_MODEL_NAME:$('s_model_rag').value,RAG_DTYPE:$('s_dtype').value,RAG_DEVICE:$('s_dev').value,PDF_ENGINE:$('s_pdf').value});$('setm').style.display='none';refresh(1)}
 
 /* ---------- duplicates review ---------- */
 let DUP={plan:[],check:[]}, DIRTY=false;

@@ -6,6 +6,8 @@ RAG_DB/
 Models/
 Logs/
 Reports/
+Backup/
+MOVE_INFO.json
 _duplicates/
 _reports/
 nodejs/

@@ -719,3 +719,58 @@ Settings: `DISTILL_PARALLEL` (8 Qwen calls at once), `DISTILL_GLEAN` (1 = second
 `DISTILL_CHUNK_CHARS` (3500).
 When the result is checked and good, the `.md` books and the RAG database can go to an archive (ZIP) – keep the archive,
 so a future, better run can start again from it.
+
+---
+
+## 19. What this computer can run – hardware check and optional features
+
+Everything below is **optional**. The panel decides nothing by itself: it tells you what the machine can do, you switch it on.
+
+### 19.1 Hardware check
+Panel step 8 → **What can this computer run?** (`py app\hardware.py`). Report: `Reports\hardware.md`.
+It lists CPU, RAM, every graphics card with its memory, disk and Python, then for each option:
+✅ runs well · 🟡 possible but slow · ❌ not here · 🟢 already on – and how to switch it on.
+⚙ Settings shows the verdicts next to the GPU and PDF-engine choices. Run it again after a new card or driver.
+
+| Option | Good when | Switch on |
+|---|---|---|
+| Embedding on the GPU | dedicated card with ≥ 4 GB (DirectML, any vendor) | step 4 → *Speed test on the GPU*, then ⚙ *Embedding runs on → GPU* |
+| Docling PDF engine | NVIDIA ≥ 6 GB (fast); CPU with ≥ 16 GB RAM and 8 threads (slow); Python 3.12/3.13 | step 8 → *Install the Docling PDF engine*, then ⚙ *PDF engine* or step 1 → *Re-convert one book* |
+| Local reranker | ≥ 8 GB RAM | step 8 → *Download the local reranker* (14.1) |
+| Local backup LLM | NVIDIA ≥ 14 GB (14B Q4) | Jan / LM Studio – the server's Qwen stays the main brain |
+
+### 19.2 Docling – tables and scans
+Docling (IBM, MIT licence) understands page layout, rebuilds **tables as tables** and OCRs scanned pages with its own
+models; on an NVIDIA card about 1–3 s per page. Install once from the panel (~3 GB: PyTorch with CUDA + Docling; its
+models, ~0.5 GB, land in `Models\docling` on the first book).
+- **All new PDFs:** ⚙ Settings → *PDF engine* → Docling (`PDF_ENGINE=docling`). Fitness books keep the standard engine
+  (it saves the exercise images).
+- **One existing book:** step 1 → *Re-convert one book* → part of the PDF name. The original is taken from `Input_Books`
+  or `Input_Done`, the old Markdown is moved to `MCP\Backup\reconvert\`, then cleanup and RAG run as for a new book.
+  CLI: `py app\books_mcp_server.py --reconvert "Encyclopedia of Chart Patterns" [--engine docling|standard]`.
+- If Docling fails on a book (not installed, out of memory), that book is converted with the standard engine.
+- Page markers (`<!-- page N -->`) are written exactly as by the standard engine.
+
+### 19.3 Page numbers in answers
+PDF books keep `<!-- page N -->` markers through conversion and cleanup (1,076 of 1,314 books already have them – nothing
+to redo). The Books server has the tool **find_page(book, passage)**: Qwen calls it with the `filePath` of a search hit and
+gets *Book – page N of M · section*. It also works with paths from the old computer.
+Destileria writes *📖 Book p. N · Book p. N* under every item (also for items distilled earlier – the next *write* adds them).
+CLI: `py app\cite.py "<book>" "<passage>"`.
+
+### 19.4 Jan: answers only from the books
+`app\jan_assistant_prompt.md` holds instructions for Jan → Assistants → Instructions: search first, answer only from the
+passages, cite *(Book, p. N)* with find_page, and say plainly *"This is not in your books"* when nothing fits.
+
+### 19.5 Measuring quality
+Panel step 8 → **Measure search & answer quality** (`py app\evaluate.py`). Report: `Reports\eval_report.md`,
+history: `Reports\eval\history.jsonl`.
+1. The first run writes a **fixed** set of ~40 test questions (English + Serbian) from random passages of books in the
+   RAG database (`Reports\eval\questions.json`). Later runs reuse it, so numbers are comparable. `--questions 80` adds more.
+2. **Search:** hit@1, hit@5 and MRR – is the passage the question came from found, and how high – without and with the
+   reranker. **Page:** is the found page the right one (±1).
+3. **Answers** (20 questions, `--answers 0` to skip): Qwen answers only from the top 5 passages or says NOT IN THE BOOKS;
+   a second call checks every claim. Watch **"Confident but NOT supported"** – it should stay low.
+Every number shows the change against the previous run. Run it before and after a change (reranker, keyword weight,
+re-converted books, a new database) and keep what makes the numbers better.
+
