@@ -519,7 +519,14 @@ Nothing is converted, cleaned, embedded or distilled again – the whole folder 
 4. Only if the check says so (the folder is at a different path): **Fix paths after moving** (`move_pc.py --fix-paths`,
    `--dry-run` first if you like). It rewrites only the book paths in the RAG database and in the Destileria /
    Knowledge state files – seconds, no rebuilding. **Undo path fix** (`--undo-paths`) puts everything back.
-5. Jan: enter the servers exactly as `install.ps1` printed them; LLM key with `setx JAN_API_KEY …` (never in a file).
+5. Jan: its MCP settings live in `%APPDATA%\Jan\data\mcp_config.json`, **outside** the MCP folder. *Prepare for moving*
+   saved a copy without keys in `MCP\Backup\jan\`. On the new computer: start Jan once, close it, then panel step 8 →
+   **Make Jan MCP settings for this computer** (`move_pc.py --jan-config`, writes `Reports\jan_mcp_config.json`, Jan untouched)
+   → **Write the Jan MCP settings** (`--jan-write`; Jan must be closed, the old file stays next to it as
+   `mcp_config.before_localrag_<date>.json`). All your servers come back; books, knowledge, local-rag and filesystem get
+   this computer's Python, Node.js and folders, your search settings (keyword weight, reranker) are kept.
+   Keys are never copied: servers that need one (e.g. Serper) come back switched off – enter the key in Jan and switch them on.
+   LLM key: `setx JAN_API_KEY …`, then restart Jan (never in a file).
 
 **Who does what on a computer with a strong graphics card (e.g. NVIDIA 16 GB)**
 

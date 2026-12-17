@@ -9,6 +9,7 @@ move_pc.py – move the whole MCP folder to another computer without redoing any
                                                      and in the Destileria / Knowledge state files
                   py app\\move_pc.py --fix-paths --dry-run      show what would change, change nothing
                   py app\\move_pc.py --undo-paths     puts everything back as it was before --fix-paths
+                  py app\\move_pc.py --jan-config     Jan's MCP servers with THIS computer's paths (--jan-write: into Jan)
 
 Nothing is deleted. The RAG database keeps its previous version (LanceDB), JSON files are backed up to Logs\\move_backup\\.
 """
@@ -167,6 +168,19 @@ def prepare() -> int:
         say(f"  RAG database: {len(r['files'])} books, {r['rows']} chunks")
     except Exception as e:
         say(f"  RAG database not read ({e}) – the move still works, --fix-paths finds the old path by itself")
+    jp = jan_config_path()
+    if jp:
+        try:
+            masked, secrets = mask_secrets(json.loads(jp.read_text(encoding="utf-8")))
+            JAN_SAVED.parent.mkdir(parents=True, exist_ok=True)
+            JAN_SAVED.write_text(json.dumps(masked, ensure_ascii=False, indent=1), encoding="utf-8")
+            info["jan"] = {"servers": sorted(masked.get("mcpServers", {})), "hidden_keys": secrets}
+            say(f"  Jan MCP settings: {len(masked.get('mcpServers', {}))} servers saved to Backup\\jan\\"
+                + (f" (keys NOT copied: {', '.join(secrets)})" if secrets else ""))
+        except Exception as e:
+            say(f"  Jan MCP settings not saved: {e}")
+    else:
+        say("  Jan MCP settings: not found on this computer")
     INFO.write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
     need = total * 1.1 / 1e9
     REPORTS.mkdir(exist_ok=True)
@@ -199,7 +213,8 @@ Prepared {info['date']} on **{info['computer']}**. Folder: `{ROOT}` – about **
 2. `powershell -ExecutionPolicy Bypass -File <folder>\\app\\install.ps1`
 3. `py <folder>\\app\\move_pc.py --check` – or panel step 8 → *Check this computer after moving*.
 4. Only if the report says so: panel step 8 → *Fix paths after moving* (seconds, nothing is rebuilt).
-5. Jan: enter the servers exactly as `install.ps1` printed them; LLM key with `setx JAN_API_KEY …`.
+5. Jan: close it, then panel step 8 → *Make Jan MCP settings for this computer* → *Write the Jan MCP settings*.
+   Your Jan servers come back with this computer's paths; keys are not copied (LLM key: `setx JAN_API_KEY …`).
 
 Nothing is converted, cleaned, embedded or distilled again.
 """, encoding="utf-8")
@@ -311,6 +326,22 @@ def check() -> int:
     if info.get("jan_api_url") and url and info["jan_api_url"] != url:
         warn("LLM server", f"old computer used {info['jan_api_url']}")
 
+    jp = jan_config_path()
+    if jp:
+        try:
+            cur = json.loads(jp.read_text(encoding="utf-8")).get("mcpServers", {})
+            roles = {_role(v): v for v in cur.values() if _role(v)}
+            stale = [r for r, v in roles.items() if _norm(str(ROOT)) not in _norm(json.dumps(v))]
+            if len(roles) == 4 and not stale:
+                ok("Jan MCP servers", "books, knowledge, local-rag, filesystem point into this folder")
+            else:
+                bad("Jan MCP servers", "missing: " + ", ".join(sorted({"books", "knowledge", "local-rag", "filesystem"} - set(roles)))
+                    + ("; old paths: " + ", ".join(stale) if stale else ""))
+                todo.append("Close Jan, then panel step 8 → 'Make Jan MCP settings for this computer' and 'Write the Jan MCP settings'.")
+        except Exception as e:
+            warn("Jan MCP servers", f"could not read {jp}: {e}")
+    else:
+        warn("Jan", "settings not found – install Jan and start it once" + (" (the old servers are saved in Backup\\jan)" if JAN_SAVED.exists() else ""))
     REPORTS.mkdir(exist_ok=True)
     lines = [f"# Check after moving – {platform.node()}", "", f"Folder: `{ROOT}`"
              + (f" · moved from `{info.get('root')}` on {info.get('computer')}" if info else ""), "",
@@ -325,6 +356,168 @@ def check() -> int:
     for i, t in enumerate(todo, 1):
         say(f"  {i}. {t}")
     say("Report: Reports\\move_check.md")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+#  Jan MCP settings (they live in %APPDATA%\\Jan\\data\\mcp_config.json – NOT in the MCP folder)
+# ---------------------------------------------------------------------------
+JAN_SAVED = ROOT / "Backup" / "jan" / "mcp_config.json"          # copy made by --prepare, keys hidden
+JAN_NEW = REPORTS / "jan_mcp_config.json"
+HIDDEN = "<ENTER YOUR KEY>"
+_SECRET_NAME = re.compile(r"key|token|secret|password|auth|bearer", re.I)
+
+
+def jan_config_path() -> Path | None:
+    for base in (os.environ.get("APPDATA"), str(Path.home() / "AppData" / "Roaming")):
+        if base:
+            p = Path(base) / "Jan" / "data" / "mcp_config.json"
+            if p.exists():
+                return p
+    return None
+
+
+def mask_secrets(cfg: dict) -> tuple[dict, list]:
+    """Same config with every key/token value replaced by a placeholder – nothing secret goes onto the USB stick."""
+    found = []
+    out = json.loads(json.dumps(cfg))
+    for name, srv in (out.get("mcpServers") or {}).items():
+        env = srv.get("env") or {}
+        for k, v in list(env.items()):
+            if _SECRET_NAME.search(k) and v:
+                env[k] = HIDDEN
+                found.append(f"{name}: {k}")
+    return out, found
+
+
+def _role(srv: dict) -> str:
+    """Which LocalRAG server this entry is (whatever the user named it)."""
+    a = " ".join(str(x) for x in [srv.get("command", "")] + list(srv.get("args") or []))
+    if "books_mcp_server.py" in a:
+        return "books"
+    if "knowledge_mcp_server.py" in a:
+        return "knowledge"
+    if "mcp-local-rag" in a:
+        return "local-rag"
+    if "server-filesystem" in a and re.search(r"[\\/](Documents|Dokumenti)\b", a):
+        return "filesystem"
+    return ""
+
+
+def _model() -> dict:
+    m = {"MODEL_NAME": "Xenova/multilingual-e5-large", "RAG_DTYPE": "q8"}
+    with contextlib.suppress(Exception):
+        j = json.loads((RAG_DB / "_model.json").read_text(encoding="utf-8"))
+        m.update({k: j[k] for k in m if j.get(k)})
+    return m
+
+
+def localrag_servers(old: dict) -> dict:
+    """The four LocalRAG servers with the paths of THIS computer; extra settings of the old entries are kept."""
+    py = sys.executable
+    if py.lower().endswith("pythonw.exe"):
+        py = py[:-5] + ".exe"
+    npx = find_npx() or "npx"
+    llm = {k: os.environ[k] for k in ("JAN_API_URL", "JAN_MODEL") if os.environ.get(k)}
+    docs = str(ROOT / "Documents")
+    m = _model()
+    new = {
+        "books": {"command": py, "args": [str(APP / "books_mcp_server.py")], "env": dict(llm)},
+        "knowledge": {"command": py, "args": [str(APP / "knowledge_mcp_server.py")], "env": dict(llm)},
+        "local-rag": {"command": npx, "args": ["-y", "mcp-local-rag@0.23.5"],
+                      "env": {"BASE_DIR": docs, "DB_PATH": str(RAG_DB), "CACHE_DIR": str(MODELS),
+                              "MODEL_NAME": m["MODEL_NAME"], "RAG_DTYPE": m["RAG_DTYPE"],
+                              "RAG_HYBRID_WEIGHT": "0.6",
+                              "RAG_RERANK_CMD": f"{py} {APP / 'rerank.py'} --query {{query}} --top {{top}}",
+                              "RAG_RERANK_TIMEOUT_MS": "30000", **llm}},
+        "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", docs], "env": {}},
+    }
+    if os.environ.get("RAG_DEVICE") == "dml":
+        new["local-rag"]["env"]["RAG_DEVICE"] = "dml"
+    for role, srv in new.items():
+        o = old.get(role) or {}
+        oenv = o.get("env") or {}
+        keep = {k: v for k, v in oenv.items() if k not in srv["env"] and v != HIDDEN
+                and not re.search(r"[A-Za-z]:\\|/", str(v))}
+        if role == "local-rag":                       # your tuned values win over the defaults
+            for k in ("RAG_HYBRID_WEIGHT", "RAG_RERANK_TIMEOUT_MS", "RAG_DEVICE"):
+                if oenv.get(k):
+                    srv["env"][k] = oenv[k]
+        for k in ("JAN_API_URL", "JAN_MODEL"):
+            if k not in srv["env"] and oenv.get(k):
+                srv["env"][k] = oenv[k]
+        srv["env"].update(keep)
+        srv["type"] = "stdio"
+        srv["active"] = o.get("active", True)
+    return new
+
+
+def build_jan_config(current: dict | None, saved: dict | None) -> tuple[dict, list]:
+    """This computer's Jan config + the servers from the old computer + LocalRAG servers with new paths."""
+    notes = []
+    cfg = json.loads(json.dumps(current or {"mcpServers": {}}))
+    cfg.setdefault("mcpServers", {})
+    if saved and not cfg.get("mcpSettings") and saved.get("mcpSettings"):
+        cfg["mcpSettings"] = saved["mcpSettings"]
+    names = {}                                        # role -> name used in Jan (current first, then old)
+    old_by_role = {}
+    for src in (saved or {}).get("mcpServers", {}), cfg["mcpServers"]:
+        for n, srv in src.items():
+            r = _role(srv)
+            if r:
+                names[r] = n
+                old_by_role[r] = srv
+    for n, srv in ((saved or {}).get("mcpServers") or {}).items():    # other servers of the old computer
+        if _role(srv) or n in cfg["mcpServers"]:
+            continue
+        srv = json.loads(json.dumps(srv))
+        need = [k for k, v in (srv.get("env") or {}).items() if v == HIDDEN]
+        if need:
+            srv["active"] = False
+            notes.append(f"'{n}' needs {', '.join(need)} – enter it in Jan, then switch the server on")
+        cfg["mcpServers"][n] = srv
+        notes.append(f"'{n}' taken over from the old computer")
+    for role, srv in localrag_servers(old_by_role).items():
+        n = names.get(role, role)
+        changed = cfg["mcpServers"].get(n) != srv
+        cfg["mcpServers"][n] = {**(cfg["mcpServers"].get(n) or {}), **srv}
+        if changed:
+            notes.append(f"'{n}': paths of this computer ({srv['command']})")
+    if not os.environ.get("JAN_API_KEY"):
+        notes.append("JAN_API_KEY is not set – if the LLM server needs a key: setx JAN_API_KEY <key>, then restart Jan")
+    return cfg, notes
+
+
+def jan_config(write: bool) -> int:
+    cur_p = jan_config_path()
+    current = saved = None
+    with contextlib.suppress(Exception):
+        current = json.loads(cur_p.read_text(encoding="utf-8")) if cur_p else None
+    with contextlib.suppress(Exception):
+        saved = json.loads(JAN_SAVED.read_text(encoding="utf-8")) if JAN_SAVED.exists() else None
+    cfg, notes = build_jan_config(current, saved)
+    REPORTS.mkdir(exist_ok=True)
+    JAN_NEW.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+    say(f"Jan settings on this computer: {cur_p or 'not found (Jan not installed or never started)'}")
+    say(f"Saved from the old computer:   {JAN_SAVED if saved else 'none'}")
+    say(f"\n✅ New settings: {JAN_NEW.relative_to(ROOT)}  ({len(cfg['mcpServers'])} servers)")
+    for t in notes:
+        say(f"   • {t}")
+    if not write:
+        say("\nTo put them into Jan: close Jan, then panel step 8 → 'Write the Jan MCP settings' (or --jan-write).")
+        return 0
+    if not cur_p:
+        say("❌ Jan's settings file not found – start Jan once, close it, then run this again.")
+        return 1
+    if WIN:
+        _, out, _ = _run(["tasklist", "/FI", "IMAGENAME eq Jan.exe", "/NH"])
+        if "jan.exe" in out.lower():
+            say("❌ Jan is running – close it first (it would overwrite the file when it quits).")
+            return 1
+    bk = cur_p.with_name(f"mcp_config.before_localrag_{datetime.now():%Y%m%d_%H%M%S}.json")
+    shutil.copy2(cur_p, bk)
+    cur_p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    say(f"\n✅ Written into Jan: {cur_p}\n   Previous version: {bk.name} (same folder)\n   Start Jan – the servers should turn green.")
     return 0
 
 
@@ -442,6 +635,8 @@ def main() -> int:
     g.add_argument("--check", action="store_true", help="new computer: what is ready, what is missing (default)")
     g.add_argument("--fix-paths", action="store_true", help="new computer, different folder: rewrite paths in the RAG database")
     g.add_argument("--undo-paths", action="store_true", help="undo the last --fix-paths")
+    g.add_argument("--jan-config", action="store_true", help="make Jan's MCP settings for this computer (Reports\\jan_mcp_config.json)")
+    g.add_argument("--jan-write", action="store_true", help="the same, and write them into Jan (Jan must be closed; old file kept)")
     ap.add_argument("--from", dest="old", help="old MCP folder (found automatically if not given)")
     ap.add_argument("--dry-run", action="store_true", help="with --fix-paths: only show what would change")
     a = ap.parse_args()
@@ -451,6 +646,8 @@ def main() -> int:
         return fix_paths(a.old, a.dry_run)
     if a.undo_paths:
         return undo_paths()
+    if a.jan_config or a.jan_write:
+        return jan_config(a.jan_write)
     return check()
 
 

@@ -5,6 +5,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Jan MCP settings move along:** *Prepare for moving* saves Jan's `mcp_config.json` without keys; *Make Jan MCP settings for this computer* / *Write the Jan MCP settings* (`move_pc.py --jan-config / --jan-write`) rebuild it with this computer's Python, Node.js and folders, keep your other servers and tuned search settings, back up Jan's file first; *Check this computer* reports Jan servers with old paths.
 - **Hardware check** (`app/hardware.py`, panel step 8): CPU, RAM, graphics cards and VRAM, disk, Python → per option ✅/🟡/❌/🟢 with how to switch it on; verdicts shown in ⚙ Settings.
 - **Docling PDF engine** (optional): `PDF_ENGINE=docling` or *Re-convert one book* (`--reconvert`, old Markdown moved to `MCP\Backup\reconvert`); install button gated by the hardware check; falls back to the standard engine.
 - **Page numbers in answers:** `cite.py` + Books MCP tool `find_page`; Destileria lists *Book p. N* under every item (chunk ids unchanged).

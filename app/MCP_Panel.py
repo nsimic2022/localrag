@@ -508,6 +508,22 @@ ACTIONS = {
                      when="When 'Check this computer after moving' says so.",
                      why="Without it every book looks new to 'Build the RAG database'.",
                      cmd=lambda p: [PY, MOVE, "--fix-paths"]),
+    "jan_config": dict(section="8", name="Make Jan MCP settings for this computer", duration="seconds",
+                       what="Builds Jan's MCP server list for THIS computer: your servers from the old computer (saved by 'Prepare "
+                            "for moving', keys never copied) plus books, knowledge, local-rag and filesystem with this computer's "
+                            "Python, Node.js and folder paths and your search settings. Writes Reports\\jan_mcp_config.json – Jan is not touched.",
+                       when="On the new computer after install.ps1, or whenever Jan's servers stay red.",
+                       why="No typing of paths into Jan by hand.",
+                       cmd=lambda p: [PY, MOVE, "--jan-config"], file=f"{REPORTS.name}/jan_mcp_config.json"),
+    "jan_write": dict(section="8", name="Write the Jan MCP settings", duration="seconds",
+                      confirm="Close Jan first. Writes the settings from 'Make Jan MCP settings' into Jan "
+                              "(%APPDATA%\\Jan\\data\\mcp_config.json). The current file is kept next to it as "
+                              "mcp_config.before_localrag_<date>.json. Continue?",
+                      what="Puts the new server list into Jan. Keys (e.g. Serper) are not copied – enter them in Jan; the LLM key "
+                           "comes from setx JAN_API_KEY.",
+                      when="After 'Make Jan MCP settings for this computer', with Jan closed.",
+                      why="Jan starts with every server pointing to the right place.",
+                      cmd=lambda p: [PY, MOVE, "--jan-write"]),
     "move_undo": dict(section="8", name="Undo path fix", duration="seconds",
                       confirm="Puts the RAG database and the state files back as they were before the last path fix. Continue?",
                       what="Restores the previous version of the RAG database and the backed-up state files (Logs\\move_backup).",
