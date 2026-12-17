@@ -781,3 +781,53 @@ history: `Reports\eval\history.jsonl`.
 Every number shows the change against the previous run. Run it before and after a change (reranker, keyword weight,
 re-converted books, a new database) and keep what makes the numbers better.
 
+---
+
+## 20. The app: pages, Settings, everything in one folder
+
+### 20.1 First start on a computer
+Double-click **`Setup_LocalRAG.bat`** in the MCP folder. It downloads into `MCP\runtime\`, without installing anything
+into Windows:
+- **Python** (3.12, through uv), then the **Python packages**;
+- **Node.js** (latest LTS), then the **Node packages** (mcp-local-rag 0.23.5, filesystem server), cached in the folder so
+  later starts work offline;
+- **Tesseract OCR** (a copy of an installed one, or the official installer into the folder) with English, Serbian and
+  Croatian language data.
+
+It ends with the **LocalRAG** shortcut. Run it again any time to repair. Every part can also be downloaded or repaired
+later from ⚙ Settings → **Components**. Docker Desktop is the only optional tool installed separately.
+
+### 20.2 Pages
+| Page | What it shows |
+|---|---|
+| Overview | books, cleaned, searchable, text chunks, distilled; the pipeline (click a step); the next step with its button; health (LLM, search model, Docker, disk) |
+| Library | every area with a progress bar; tools for new books, duplicates, cleanup and the RAG database |
+| Jobs | the running job (stages, progress, output, Stop) and the history |
+| Knowledge | one card per area: distil, read the review, approve / undo, mind map, Anki cards; all Destileria, card and encyclopedia tools |
+| Quality | results of *Measure search & answer quality* and how they change over time; checks & tools |
+| Search test | ask the RAG database directly – book, page, section, passage |
+| Settings | every option, by tab |
+
+Explanations sit behind the **i** buttons (click or hover); the screen shows only names and controls.
+
+### 20.3 Settings
+- **One file:** `MCP\settings.json`. Every script reads it at start; paths inside the MCP folder are stored relative,
+  so the folder can move. Order: value set in Settings → Windows environment (`setx`) → default.
+  The first start takes over `app\panel_settings.json` and the LLM address from `setx`.
+- **LLM:** any number of servers (data centre, Ollama, LM Studio, any OpenAI-compatible); *Load models*, *Test connection*;
+  the one marked IN USE is used everywhere. *Qwen: thinking off* sends Qwen's switch – untick it for servers that refuse
+  unknown fields (OpenAI).
+- **API keys** are stored encrypted for your Windows user in `MCP\secrets.dat` (DPAPI) – never in settings.json, never in
+  a chat app, never shown again. On another computer or user they must be entered again.
+- A dot before a name = changed and not saved yet. **Reset** = back to the default. Settings marked **rebuild** need the
+  RAG database built again. After a change the panel says when the servers in your chat app must be restarted.
+- **Look:** dark or light theme, three text sizes (kept by this window).
+
+### 20.4 Chat apps
+⚙ Settings → **Chat apps**: **Connect** writes LocalRAG's four servers (books, knowledge, local-rag, filesystem) into
+**Jan** or **Claude Desktop** (close the app first; its previous file stays next to it as `*.before_localrag_<date>.json`).
+**Cherry Studio** keeps its settings in its own database: *Copy server list*, then in Cherry Studio Settings → MCP Servers →
+Add → Import from JSON. The chat apps get only "this folder's Python + a script" – folders, model, keyword weight,
+reranker and the LLM all come from Settings when the server starts. Values that were typed into Jan before (e.g. the
+keyword weight, the LLM address) move into Settings the first time.
+

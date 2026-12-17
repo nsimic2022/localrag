@@ -33,6 +33,7 @@ Usage
 
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import json
 import logging
@@ -161,7 +162,7 @@ class RagClient:
             npx = _find_npx()
             if not npx:
                 raise RagError("npx not found – see GUIDE.md 2.3 (portable Node.js)")
-            cmd = [npx, "-y", "mcp-local-rag"]
+            cmd = [npx, "-y", "mcp-local-rag@0.23.5"]
         if not RAG_DB_PATH.exists():
             raise RagError(f"RAG database does not exist: {RAG_DB_PATH}")
         env = dict(os.environ, BASE_DIR=str(DOCUMENTS), DB_PATH=str(RAG_DB_PATH), CACHE_DIR=str(RAG_CACHE_DIR))
@@ -301,13 +302,13 @@ def llm_chat(system: str, user: str, max_tokens: int = MAX_TOKENS, temperature: 
     payload = {
         "model": llm_model(), "temperature": temperature, "max_tokens": max_tokens,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "chat_template_kwargs": {"enable_thinking": False},     # Qwen3.x: no "thinking out loud" (faster)
+        **config.no_think(),     # Qwen3.x: no "thinking out loud" (faster)
     }
     try:
         data = _http_json("POST", LLM_API_URL, payload)
     except LLMError as e:
         if "chat_template_kwargs" in str(e) or "enable_thinking" in str(e):
-            payload.pop("chat_template_kwargs")
+            payload.pop("chat_template_kwargs", None)
             data = _http_json("POST", LLM_API_URL, payload)
         else:
             raise

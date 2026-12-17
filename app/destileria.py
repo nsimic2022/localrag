@@ -49,6 +49,7 @@ DISTILL_CHUNK_CHARS (3500), DISTILL_BASH_IMAGE (destileria-bash).
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import hashlib
 import heapq

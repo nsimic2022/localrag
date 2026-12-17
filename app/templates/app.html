@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>LocalRAG</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root[data-theme=dark]{--bg:#0a0f1e;--side:#0e1528;--card:#121b33;--card2:#18233f;--line:#2a3658;--ink:#fff;--acc:#6b8cff;--accink:#0a0f1e;--ok:#22c55e;--warn:#fbbf24;--err:#f87171;--errbg:#3b1620;--okbg:#0f2e1e;--warnbg:#3a2a08;--code:#060a14}
+:root[data-theme=light]{--bg:#eef1f6;--side:#fff;--card:#fff;--card2:#f3f5f9;--line:#aeb6c4;--ink:#000;--acc:#1747b8;--accink:#fff;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--errbg:#fde7e7;--okbg:#e5f5ea;--warnbg:#fff1d6;--code:#0f172a}
+*{box-sizing:border-box}
+html{font-size:15px}
+body{margin:0;font-family:Inter,"Segoe UI",system-ui,sans-serif;font-weight:500;line-height:1.45;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+.app{display:flex;min-height:100vh}
+aside{width:236px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow:auto}
+.logo{display:flex;align-items:center;gap:10px;padding:4px 8px 16px}.logo b{font-size:1.27rem;display:block}.logo span{font-size:.8rem}
+.nav{display:flex;align-items:center;gap:11px;border:0;background:none;border-radius:10px;padding:10px 12px;cursor:pointer;font-weight:600;font-size:1rem;text-align:left;min-height:44px}
+.nav:hover{background:var(--card2)}.nav.on{background:var(--acc);color:var(--accink)}
+.nav .badge{margin-left:auto;background:var(--warn);color:#000;border-radius:9px;padding:0 7px;font-size:.75rem;font-weight:700}
+.chip{border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-size:.85rem;display:flex;flex-direction:column;gap:7px}
+main{flex:1;min-width:0;padding:24px 30px 90px}
+.head{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.head h1{margin:0;font-size:1.8rem;font-weight:700}.head .sub{font-size:.93rem;margin-top:2px}
+.sp{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:1.13rem;font-weight:700;display:flex;align-items:center;gap:10px}
+.grid{display:grid;gap:14px}.kpis{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:6px;cursor:pointer;text-align:left}
+.kpi .l{font-size:.8rem;font-weight:700;letter-spacing:.04em}.kpi .v{font-size:2rem;font-weight:700;line-height:1.1}.kpi .n{font-size:.85rem}
+.bar{height:8px;border-radius:5px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none}
+.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--err)}.o{background:var(--line)}
+.pipe{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}
+.step{flex:1 1 120px;display:flex;flex-direction:column;align-items:center;gap:3px;padding:13px 8px;border-radius:12px;background:var(--card2);border:2px solid var(--line);cursor:pointer;text-align:center}
+.step b{font-size:1.5rem}.step small{font-size:.82rem;font-weight:600}
+.arrow{align-self:center;font-weight:700;font-size:1.3rem}
+.btn{border:1px solid var(--line);background:var(--card2);border-radius:9px;padding:8px 14px;cursor:pointer;font-weight:600;font-size:.93rem;min-height:40px;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn:disabled{opacity:.45;cursor:default}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+.btn.dang{border-color:var(--err);color:var(--err)}
+.btn.sm{min-height:34px;padding:5px 11px;font-size:.87rem}
+.ib{border:1.5px solid var(--ink);background:none;width:22px;height:22px;border-radius:50%;font-size:.75rem;font-weight:700;cursor:pointer;padding:0;flex:none;line-height:1}
+.row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.row:first-child{border-top:0}.row .nm{font-weight:600;flex:1;min-width:220px;display:flex;align-items:center;gap:8px}
+.tag{font-size:.72rem;font-weight:700;border-radius:5px;padding:1px 6px;border:1px solid var(--line)}
+.tag.llm{border-color:var(--acc);color:var(--acc)}.tag.w{border-color:var(--warn);color:var(--warn)}.tag.e{border-color:var(--err);color:var(--err)}
+.dur{font-size:.8rem;font-weight:600;white-space:nowrap}
+.params{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=number],input[type=password],input:not([type]),select,textarea{background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-height:38px}
+::placeholder{color:var(--ink);opacity:.72}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+table.t{width:100%;border-collapse:collapse}table.t th{text-align:left;font-size:.8rem;font-weight:700;letter-spacing:.04em;padding:8px}
+table.t td{padding:10px 8px;border-top:1px solid var(--line);vertical-align:middle}
+.wrapx{overflow-x:auto}
+details.grp{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:12px}
+details.grp>summary{cursor:pointer;padding:14px 20px;font-weight:700;font-size:1.05rem;list-style:none;display:flex;align-items:center;gap:10px}
+details.grp>summary::before{content:"▸";font-size:.9rem}details.grp[open]>summary::before{content:"▾"}
+details.grp>div{padding:0 20px 10px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tab{border:0;border-radius:9px;padding:8px 14px;cursor:pointer;font-weight:600;background:var(--card2);min-height:40px}.tab.on{background:var(--acc);color:var(--accink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:var(--card2);padding:7px 13px;cursor:pointer;font-weight:600;min-height:38px}.seg button.on{background:var(--acc);color:var(--accink)}
+.sw{position:relative;width:52px;height:30px;border-radius:15px;border:0;cursor:pointer;background:var(--line);flex:none;padding:0}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s}
+.sw[aria-checked=true]{background:var(--acc)}.sw[aria-checked=true]::after{left:25px}
+.set{display:flex;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.set:first-child{border-top:0}.set .k{flex:1;min-width:230px;font-weight:600;display:flex;align-items:center;gap:8px}
+.set.ch .k::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--acc);flex:none}
+.set.bad{background:var(--errbg);border-radius:8px;padding-inline:8px}
+.set .ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.note{border-radius:10px;padding:10px 14px;margin:8px 0;font-weight:600}
+.note.ok{background:var(--okbg)}.note.w{background:var(--warnbg)}.note.e{background:var(--errbg)}.note.i{background:var(--card2)}
+pre.log{background:var(--code);color:#e5e7eb;border-radius:10px;padding:12px;max-height:440px;overflow:auto;font:13px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;margin:0}
+.stg{flex:1 1 120px;border:2px solid var(--line);border-radius:10px;padding:8px 10px;font-size:.82rem}
+.stg b{display:block;font-size:.9rem}.stg.done{border-color:var(--ok)}.stg.now{border-color:var(--acc);background:var(--card2)}.stg.skip{opacity:.55}
+.savebar{position:fixed;left:236px;right:0;bottom:0;background:var(--side);border-top:1px solid var(--line);padding:11px 30px;display:flex;gap:12px;align-items:center;z-index:20}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+.modal .box{background:var(--card);border:1px solid var(--line);border-radius:14px;width:min(1100px,96vw);max-height:92vh;display:flex;flex-direction:column}
+.modal .hd{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);font-weight:700}
+.modal .bd{padding:16px 18px;overflow:auto;flex:1}.modal .ft{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.modal pre{white-space:pre-wrap;font:13.5px/1.5 ui-monospace,Consolas,monospace;margin:0}
+.res{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:10px;background:var(--card)}
+.res .t{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-weight:700}.res p{margin:8px 0 0;white-space:pre-wrap;font-size:.93rem}
+.pg{background:var(--acc);color:var(--accink);border-radius:6px;padding:1px 8px;font-size:.8rem;font-weight:700}
+.dp td{font-size:.9rem}.cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}.bk{border:1px solid var(--line);border-radius:10px;padding:12px}
+.bk pre{max-height:220px;overflow:auto;background:var(--card2);padding:8px;border-radius:8px;font-size:12.5px}
+.bk.keep{border:2px solid var(--ok)}.bk.drop{border:2px solid var(--err)}
+.empty{padding:30px;text-align:center;font-weight:600}
+@media (max-width:900px){.app{flex-direction:column}aside{width:auto;height:auto;position:static}.savebar{left:0}main{padding:18px}}
+</style></head>
+<body>
+<div class="app">
+<aside>
+ <div class="logo"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><circle cx="12" cy="9" r="2.5"/><path d="M14 11l2 2"/></svg><div><b>LocalRAG</b><span>your books, searchable</span></div></div>
+ <nav id="nav" style="display:flex;flex-direction:column;gap:3px"></nav>
+ <div class="sp"></div>
+ <div class="chip" id="sidechip">…</div>
+</aside>
+<main>
+ <div class="head"><div><h1 id="title">LocalRAG</h1><div class="sub" id="subtitle"></div></div><div class="sp"></div>
+  <button class="btn" id="jobchip" style="display:none" onclick="go('jobs')"></button>
+  <button class="btn" onclick="refresh(1)" title="Check everything again">↻ Refresh</button></div>
+ <div id="view"></div>
+</main>
+</div>
+<div class="savebar" id="savebar" style="display:none"><span id="savemsg" style="flex:1;font-weight:600;white-space:pre-wrap"></span><button class="btn" onclick="discard()">Discard</button><button class="btn pri" onclick="saveCfg()">Save</button></div>
+
+<div class="modal" id="mod" onclick="if(event.target===this)closeM()"><div class="box"><div class="hd"><span id="mt" style="flex:1"></span><button class="btn sm" onclick="closeM()">Close</button></div><div class="bd" id="mb"></div></div></div>
+<div class="modal" id="dupm"><div class="box"><div class="hd"><button class="btn sm" id="dupback" style="display:none" onclick="dupListView()">← back</button><span id="dupt" style="flex:1"></span><button class="btn sm" onclick="dupClose()">Close</button></div><div class="bd" id="dupbody"></div><div class="ft" id="dupbar"></div></div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n||0).toLocaleString('en-US');
+async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});
+ const ct=r.headers.get('content-type')||'';const d=ct.includes('json')?await r.json():await r.text();if(!r.ok)throw new Error((d&&d.error)||d);return d}
+const store={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+function applyLook(){document.documentElement.dataset.theme=store.get('theme','dark');document.documentElement.style.fontSize=({1:'15px',2:'17px',3:'19px'})[store.get('size','1')]}
+applyLook();
+const IC={overview:"M3 10.5L12 3l9 7.5V21h-6v-6H9v6H3z",library:"M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z",jobs:"M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM10 8l6 4-6 4z",knowledge:"M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4A1.5 1.5 0 0 0 20 19l-6-10V3",quality:"M4 20V10M10 20V4M16 20v-7M2 20h20",search:"M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM21 21l-5-5",settings:"M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"};
+const svg=(d,s=21)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const PAGES=[['overview','Overview','Everything at a glance – details are one click away'],['library','Library','Your areas, books and the tools for them'],['jobs','Jobs','What is running, and everything that ran'],['knowledge','Knowledge','Destileria, Anki cards and the encyclopedia per area'],['quality','Quality','Does search find the right passage – are answers grounded in the books'],['search','Search test','Ask the RAG database directly: book, page, passage'],['settings','Settings','Every option in one place']];
+let META=null,ST=null,CFG=null,VIEW='overview',TAB='llm';
+
+/* ---------------- routing ---------------- */
+function go(v,tab){location.hash=v+(tab?'/'+tab:'')}
+window.onhashchange=route;
+function route(){const [v,t]=(location.hash.slice(1)||'overview').split('/');VIEW=PAGES.some(p=>p[0]===v)?v:'overview';if(t)TAB=t;draw()}
+function drawNav(){const rev=ST&&ST.totals?ST.totals.review.length:0;
+ $('nav').innerHTML=PAGES.map(([id,n])=>`<button class="nav${VIEW===id?' on':''}" onclick="go('${id}')">${svg(IC[id])}${n}${id==='knowledge'&&rev?`<span class="badge" title="waiting for your review">${rev}</span>`:''}${id==='jobs'&&JOBST.running?'<span class="badge">●</span>':''}</button>`).join('');
+ if(ST){const llm=ST.qwen;$('sidechip').innerHTML=`<div style="display:flex;gap:8px;align-items:center"><i class="dot ${llm?'g':'r'}"></i><b>LLM: ${llm?'online':ST.llm_key?'not reachable':'not reachable – key?'}</b></div><div>${esc(ST.llm_name||'no LLM server set')}${ST.llm_model?' · '+esc(ST.llm_model):''}</div><div style="display:flex;gap:8px;align-items:center"><i class="dot g"></i>Search: ${ST.rag_device==='dml'?'GPU':'CPU'} · ${esc(ST.rag_dtype)}</div>`}}
+function draw(){const p=PAGES.find(x=>x[0]===VIEW);$('title').textContent=p[1];$('subtitle').textContent=p[2];drawNav();
+ if(!META||!ST){$('view').innerHTML='<div class="empty">Loading …</div>';return}
+ ({overview:vOverview,library:vLibrary,jobs:vJobs,knowledge:vKnowledge,quality:vQuality,search:vSearch,settings:vSettings})[VIEW]();
+ $('savebar').style.display=VIEW==='settings'&&dirtyCount()?'flex':'none';}
+
+/* ---------------- actions (every tool of the app) ---------------- */
+const sel=(id,opts,first)=>`<select id="${id}">${first?`<option value="">${esc(first)}</option>`:''}${opts.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
+function paramInputs(id,fixed){const a=META.actions[id],ps=a.params||[];let h='';
+ const areas=META.domains, pf=META.profiles||[];
+ if(ps.includes('domain')&&!(fixed&&fixed.domain))h+=sel(`p_${id}_domain`,areas);
+ if(ps.includes('domain_opt'))h+=sel(`p_${id}_domain`,areas,'all areas');
+ if(ps.includes('topic'))h+=`<select id="p_${id}_topic" style="max-width:300px"><option value="">choose the area first</option></select>`;
+ if(ps.includes('profile'))h+=sel(`p_${id}_profile`,pf,'profile: automatic');
+ if(ps.includes('name'))h+=`<input id="p_${id}_name" placeholder="name, e.g. Medicine" style="width:170px">`;
+ if(ps.includes('newprofile'))h+=`<select id="p_${id}_newprofile"><option value="__new__">new profile (LLM drafts it)</option><option value="">profile: automatic</option>${pf.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
+ if(ps.includes('book'))h+=`<input id="p_${id}_book" placeholder="part of the PDF name" style="width:240px">`;
+ if(ps.includes('books'))h+=`<label style="display:flex;gap:6px;align-items:center">books <input id="p_${id}_books" type="number" value="1" min="1" max="50" style="width:70px"></label>`;
+ if(ps.includes('count'))h+=`<label style="display:flex;gap:6px;align-items:center">topics <input id="p_${id}_count" type="number" value="40" style="width:80px"></label>`;
+ return h}
+function params(id,fixed){const p={...(fixed||{})};for(const k of ['domain','topic','count','profile','books','book','name','newprofile']){const e=$(`p_${id}_${k}`);if(e)p[k]=e.value}return p}
+function actionRow(id,fixed){const a=META.actions[id];if(!a)return'';const pr=paramInputs(id,fixed);const fx=fixed?esc(JSON.stringify(fixed)):'null';
+ const btn=a.ui?`<button class="btn pri" onclick="openDup()">Open</button>`:a.open?`<button class="btn pri" onclick='openView("${id}",${fx})'>Open</button><button class="btn" onclick='run("${id}",${fx})'>Rebuild</button>`:`<button class="btn pri" data-run onclick='run("${id}",${fx})'>Run</button>`;
+ return `<div class="row"><div class="nm">${esc(a.name)} <button class="ib" title="${esc('What: '+a.what+'\nWhen: '+a.when+'\nWhy: '+a.why)}" aria-label="About this" onclick="info('${id}')">i</button>${a.vpn?'<span class="tag llm" title="uses the LLM server">LLM</span>':''}</div>
+ ${pr?`<div class="params">${pr}</div>`:''}<span class="dur">${esc(a.duration||'')}</span>${btn}${a.has_file?`<button class="btn" onclick='showFile("${id}",${fx})'>Report</button>`:''}</div>`}
+function group(sec,open,title){const s=META.sections.find(x=>x[0]===sec);if(!s)return'';const ids=Object.keys(META.actions).filter(k=>META.actions[k].section===sec);
+ return `<details class="grp"${open?' open':''} ontoggle="hookTopics()"><summary>${esc(title||s[1])} <button class="ib" title="${esc(s[2])}" aria-label="About" onclick="event.preventDefault();showText('${esc(s[1])}',${esc(JSON.stringify(s[2]))})">i</button></summary><div>${ids.map(i=>actionRow(i)).join('')}</div></details>`}
+function info(id){const a=META.actions[id];showText(a.name,`What: ${a.what||''}\n\nWhen: ${a.when||''}\n\nWhy: ${a.why||''}\n\nTakes: ${a.duration||''}`)}
+function hookTopics(){const d=$('p_k_topic_domain');if(d&&!d.dataset.h){d.dataset.h=1;d.onchange=loadTopics;loadTopics()}}
+async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
+ $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(no topic map in this area)</option>'}
+function openView(id,fixed){const a=META.actions[id];const p=params(id,fixed);window.open(a.open.replace('{domain}',encodeURIComponent(p.domain||'')),'mm_'+(p.domain||''),'width=1500,height=950')}
+async function run(id,fixed){const a=META.actions[id];
+ if(a.vpn&&ST&&!ST.qwen&&!confirm('The LLM server does not answer (key, VPN, server off?). Run anyway?'))return;
+ if(a.confirm&&!confirm(a.confirm))return;
+ try{await api('/api/run',{action:id,params:params(id,fixed)});JOBID=null;poll(true);go('jobs')}catch(e){alert(e.message)}}
+async function showFile(id,fixed){const p=params(id,fixed);$('mt').textContent=META.actions[id].name+(p.domain?' · '+p.domain:'');
+ $('mb').innerHTML='<pre>Loading …</pre>';$('mod').style.display='flex';$('mb').innerHTML=`<pre>${esc(await api('/api/file?action='+id+'&domain='+encodeURIComponent(p.domain||'')))}</pre>`}
+function showText(t,body){$('mt').textContent=t;$('mb').innerHTML=`<pre style="font-family:inherit;font-size:1rem">${esc(body)}</pre>`;$('mod').style.display='flex'}
+function closeM(){$('mod').style.display='none'}
+
+/* ---------------- overview ---------------- */
+function kpi(l,v,n,pct,c,to){return `<button class="kpi" onclick="go('${to}')"><span class="l">${l}</span><span class="v">${v}</span><span class="bar"><i style="width:${pct}%;background:var(--${c})"></i></span><span class="n">${n}</span></button>`}
+function vOverview(){const T=ST.totals,s=ST;const pr=T.books?Math.round(T.rag*100/T.books):0;
+ const main=s.next_steps.find(r=>r.step!=='!'&&r.step!=='✓'), warns=s.next_steps.filter(r=>r.step==='!'), more=s.next_steps.filter(r=>r!==main&&r.step!=='!');
+ const step=(ic,l,v,n,st,to)=>`<button class="step" style="border-color:var(--${st})" onclick="go('${to}')">${svg(ic,26)}<span style="font-weight:600">${l}</span><b>${v}</b><small>${n}</small></button>`;
+ const hv=(c,l,v,btn)=>`<div class="row"><i class="dot ${c}"></i><span style="flex:1;font-weight:600">${l}</span><span>${v}</span>${btn||''}</div>`;
+ $('view').innerHTML=`
+ ${warns.map(w=>`<div class="note e">${esc(w.text)}</div>`).join('')}
+ <div class="grid kpis">
+  ${kpi('BOOKS',fmt(T.books),`${T.areas} areas · ${fmt(s.waiting||0)} waiting to convert`,100,'acc','library')}
+  ${kpi('CLEANED',fmt(T.cleaned),`${T.books?Math.round(T.cleaned*100/T.books):0} % of the books`,T.books?T.cleaned*100/T.books:0,T.cleaned===T.books?'ok':'warn','library')}
+  ${kpi('SEARCHABLE',fmt(T.rag),`${pr} % of the books are in the RAG database`,pr,pr===100?'ok':'warn','library')}
+  ${kpi('TEXT CHUNKS',fmt(T.chunks),'in the RAG database',100,'acc','search')}
+  ${kpi('DISTILLED',fmt(T.distilled),T.review.length?`items · waiting for review: ${T.review.join(', ')}`:`items in ${T.distilled_areas} area(s)`,T.areas?T.distilled_areas*100/T.areas:0,T.review.length?'warn':'ok','knowledge')}
+ </div>
+ <div class="card"><h2>Pipeline</h2><div class="pipe">
+  ${step('M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z','Waiting',fmt(s.waiting||0),s.waiting?'convert them':'nothing new',s.waiting?'warn':'ok','library')}<span class="arrow">→</span>
+  ${step('M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6','Converted',fmt(T.books),'books','ok','library')}<span class="arrow">→</span>
+  ${step('M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z','Cleaned',fmt(T.cleaned),T.cleaned===T.books?'all books':fmt(T.books-T.cleaned)+' to go',T.cleaned===T.books?'ok':'warn','library')}<span class="arrow">→</span>
+  ${step(IC.search,'Searchable',fmt(T.rag),T.rag>=T.books?'all books':fmt(T.books-T.rag)+' to go',T.rag>=T.books?'ok':'warn','library')}<span class="arrow">→</span>
+  ${step(IC.knowledge,'Distilled',T.distilled_areas+' area'+(T.distilled_areas===1?'':'s'),T.review.length?'review waiting':fmt(T.distilled)+' items',T.review.length?'warn':T.distilled_areas?'ok':'line','knowledge')}<span class="arrow">→</span>
+  ${step('M4 7h12v14H4zM8 3h12v14','Anki cards',T.cards+' deck'+(T.cards===1?'':'s'),T.cards?'ready':'after review',T.cards?'ok':'line','knowledge')}
+ </div></div>
+ <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:stretch">
+  <div class="card" style="flex:1 1 400px;border:2px solid var(--acc)">
+   <div style="font-size:.8rem;font-weight:700;color:var(--acc);letter-spacing:.05em">NEXT STEP</div>
+   ${main?`<div style="font-size:1.25rem;font-weight:700;margin:6px 0 12px">${esc(main.text)}</div>${main.action&&META.actions[main.action]?actionRow(main.action,areaOf(main)):''}`:`<div style="font-size:1.2rem;font-weight:700;margin-top:6px">Everything is up to date.</div>`}
+   ${more.length?`<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600">${more.length} more suggestion${more.length>1?'s':''}</summary>${more.map(r=>`<div class="row"><span style="flex:1">${esc(r.text)}</span>${r.action&&META.actions[r.action]?`<button class="btn sm" onclick="jumpTo('${r.action}')">Open</button>`:''}</div>`).join('')}</details>`:''}
+  </div>
+  <div class="card" style="flex:1 1 320px"><h2>Health</h2>
+   ${hv(s.qwen?'g':'r','LLM server',s.qwen?'online':(s.llm_name?'not reachable':'not set'),s.qwen?'':`<button class="btn sm" onclick="go('settings','llm')">Fix</button>`)}
+   ${hv('g','Search model',`e5-large · ${s.rag_device==='dml'?'GPU':'CPU'} · ${esc(s.rag_dtype)}`)}
+   ${hv(s.docker==='ok'?'g':s.docker==='off'?'o':'r','Docker (code tests)',esc(s.docker))}
+   ${hv(s.disk_gb<25?'r':s.disk_gb<60?'y':'g','Free disk',s.disk_gb+' GB')}
+   ${hv(s.settings.RAG_AUTO_INGEST==='0'?'y':'g','New books into the database',s.settings.RAG_AUTO_INGEST==='0'?'off':'automatic')}
+  </div>
+ </div>`}
+function areaOf(r){const m=/^([^:]+):/.exec(r.text||'');const a=META.actions[r.action];
+ return m&&META.domains.includes(m[1].trim())&&a&&(a.params||[]).includes('domain')?{domain:m[1].trim()}:undefined}
+function jumpTo(id){const sec=META.actions[id].section;go(['1','2','3','4'].includes(sec)?'library':['5','6','7'].includes(sec)?'knowledge':'quality');
+ setTimeout(()=>{document.querySelectorAll('details.grp').forEach(d=>{if(d.innerHTML.includes(`"${id}"`))d.open=true});const b=document.querySelector(`[onclick*='"${id}"']`);if(b){b.scrollIntoView({behavior:'smooth',block:'center'});b.closest('.row').style.background='var(--card2)'}},80)}
+
+/* ---------------- library ---------------- */
+function vLibrary(){const A=ST.areas.filter(a=>a.books||a.distilled);
+ $('view').innerHTML=`<div class="card"><h2>Areas <span class="sp"></span><button class="btn" onclick="$('newarea').style.display='block'">+ Add area</button></h2>
+ <div id="newarea" style="display:none;margin-bottom:10px">${actionRow('new_area')}</div>
+ <div class="wrapx"><table class="t" style="min-width:760px"><tr><th>AREA</th><th>BOOKS</th><th>CLEANED</th><th style="width:28%">SEARCHABLE</th><th>DISTILLED</th><th>ENCYCLOPEDIA</th><th></th></tr>
+ ${A.map(a=>{const p=a.books?Math.round(a.rag*100/a.books):0;return `<tr><td style="font-weight:700">${esc(a.name)}</td><td>${fmt(a.books)}</td><td>${fmt(a.cleaned)}</td>
+  <td><div style="display:flex;gap:10px;align-items:center"><div class="bar" style="flex:1"><i style="width:${p}%;background:var(--${p===100?'ok':p?'warn':'line'})"></i></div><b style="min-width:76px">${fmt(a.rag)} · ${p}%</b></div></td>
+  <td>${a.distilled?fmt(a.distilled)+' items'+(a.review?' <span class="tag w">review</span>':''):'—'}</td><td>${a.encyclopedia||'—'}</td>
+  <td style="text-align:right;white-space:nowrap"><button class="btn sm" onclick="go('knowledge')">Distil</button>${a.mindmap?` <button class="btn sm" onclick='openView("d_mindmap",{"domain":"${esc(a.name)}"})'>Mind map</button>`:''}</td></tr>`}).join('')}
+ </table></div></div>
+ ${group('1',true)}${group('2')}${group('3')}${group('4',ST.totals.rag<ST.totals.books)}`;hookTopics()}
+
+/* ---------------- jobs ---------------- */
+let JOBST={running:false},JOBID=null,OFF=0,LINES=[],lastStage=-1,lastCount='';
+const PIPES={convert:[['Read & OCR','pages → text'],['Clean','headers, index, paragraphs'],['Fix code','LLM: indentation'],['RAG','chunk + embed'],['Book done','next book']],
+ clean:[['Clean','headers, index, paragraphs'],['Fix code','LLM: indentation'],['RAG','chunk + embed'],['Book done','next book']],
+ rag:[['RAG','chunk + embed'],['Book done','next book']],
+ knowledge:[['Search books','RAG queries'],['Write','LLM writes the page'],['Test code','run examples'],['Page done','next topic']]};
+function stageOf(k,t){t=t||'';
+ if(k=='convert'){if(/adding to the RAG/.test(t))return 3;if(/Qwen: code/.test(t))return 2;if(/cleaning code|text cleaned/.test(t))return 1;if(/\bpage\b|OCR|EPUB|epub|section|Docling/.test(t))return 0;if(/✅ \(|❌/.test(t))return 4;return -1}
+ if(k=='clean'){if(/adding to the RAG|RAG/.test(t)&&!/Qwen/.test(t))return 2;if(/Qwen: code/.test(t))return 1;if(/text cleaned|cleaning|\[\d+\/\d+\]/.test(t))return 0;if(/✅/.test(t))return 3;return -1}
+ if(k=='rag')return /✅|ok/.test(t)?1:0;
+ if(k=='knowledge'){if(/running the code examples/.test(t))return 2;if(/Qwen is writing/.test(t))return 1;if(/search|starting the RAG/.test(t))return 0;if(/OK |✅/.test(t))return 3;return -1}return -1}
+function pipeHtml(){const info=JOBST.info;if(!info)return'';const P=PIPES[info.stages];const busy=JOBST.running;
+ const all=LINES.join('\n')+'\n'+(JOBST.current||'');const ms=[...all.matchAll(/\[(\d+)\/(\d+)\]/g)];let pct=null;
+ let s=-1;if(P){let k=LINES.length-1;while(k>=0&&!/\[\d+\/\d+\]/.test(LINES[k]))k--;const mine=(k>=0?LINES.slice(k):LINES.slice(-8)).concat(JOBST.current?[JOBST.current]:[]);
+  for(const l of mine){const x=stageOf(info.stages,l);if(x>s)s=x}if(mine.some(l=>/✅|❌/.test(l)))s=P.length-1;if(s<0)s=lastStage;lastStage=s}
+ if(ms.length){const m=ms[ms.length-1];lastCount=`${info.stages=='knowledge'?'Topic':'Item'} ${m[1]} of ${m[2]}`;pct=(100*(+m[1]-1+(P&&s>=0?(s+1)/P.length:0))/+m[2])}
+ return `${pct!==null?`<div style="display:flex;justify-content:space-between;font-weight:600;margin:6px 0"><span>${esc(lastCount)}</span><span>${pct.toFixed(0)} %</span></div><div class="bar" style="height:10px"><i style="width:${pct}%"></i></div>`:''}
+ ${P?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${P.map(([n,d],i)=>`<div class="stg ${!busy||i<s?'done':i===s?'now':''}"><b>${n}</b>${d}</div>`).join('')}</div>`:''}`}
+function vJobs(){const j=JOBST,i=j.info,o=i&&i.result;
+ const head=i?(j.running?'Running':o==='ok'?'Finished':o==='stopped'?'Stopped':o?'Failed':'Last job'):'No job yet';
+ $('view').innerHTML=`<div class="card"><h2><i class="dot ${j.running?'y':o==='ok'?'g':o?'r':'o'}"></i>${head}${i?': '+esc(i.name):''}<span class="sp"></span>${j.running?'<button class="btn dang" onclick="stopJob()">Stop</button>':''}</h2>
+  ${i?`<div style="font-size:.85rem;margin-bottom:6px">started ${esc((i.start||'').replace('T',' '))} · <code>${esc(i.command||'')}</code></div>`:'<div>Start something from Overview, Library or Knowledge.</div>'}
+  <div id="jobpipe">${pipeHtml()}</div>
+  ${i?`<details ${j.running?'open':''} style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">Output</summary><pre class="log" id="log" style="margin-top:8px"></pre></details>`:''}
+ </div><div class="card"><h2>History</h2><div class="wrapx" id="hist">Loading …</div></div>`;
+ if(i){$('log').textContent=LINES.join('\n')+'\n'+(j.current||'');$('log').scrollTop=1e9}
+ loadHist()}
+async function loadHist(){const h=await api('/api/history');const el=$('hist');if(!el)return;
+ el.innerHTML=h.length?`<table class="t" style="min-width:640px"><tr><th>WHEN</th><th>JOB</th><th>TOOK</th><th>RESULT</th><th></th></tr>${h.map(r=>{
+  const d=r.duration_s>=3600?(r.duration_s/3600).toFixed(1)+' h':r.duration_s>=60?Math.round(r.duration_s/60)+' min':r.duration_s+' s';
+  const res=r.result==='ok'?'<i class="dot g"></i> ok':r.result==='stopped'?'<i class="dot y"></i> stopped':'<i class="dot r"></i> failed';
+  return `<tr><td>${esc(r.start.replace('T',' ').slice(5,16))}</td><td style="font-weight:600">${esc(r.name)}</td><td>${d}</td><td>${res}</td><td style="text-align:right"><button class="btn sm" onclick="showLog('${esc(r.log)}','${esc(r.name)}')">Output</button></td></tr>`}).join('')}</table>`:'<div class="empty">Nothing ran yet.</div>'}
+async function showLog(id,n){$('mt').textContent=n;$('mb').innerHTML=`<pre>${esc(await api('/api/log?id='+encodeURIComponent(id)))}</pre>`;$('mod').style.display='flex'}
+async function stopJob(){if(confirm('Stop the job? Finished work is kept; the next run continues where it stopped.'))await api('/api/stop',{})}
+let INPOLL=false;
+async function poll(once){if(INPOLL){if(!once)setTimeout(poll,1000);return}INPOLL=true;
+ try{let j=await api('/api/job?since='+OFF);
+  if(j.info&&JOBID!==j.info.id){JOBID=j.info.id;OFF=0;LINES=[];lastStage=-1;lastCount='';j=await api('/api/job?since=0')}
+  const was=JOBST.running;JOBST=j;if(j.lines.length){LINES=LINES.concat(j.lines).slice(-1500);OFF=j.total}
+  document.querySelectorAll('button[data-run]').forEach(b=>b.disabled=j.running);
+  const ch=$('jobchip');ch.style.display=j.running?'':'none';if(j.running)ch.textContent='⏳ '+(j.info?j.info.name:'running')+(lastCount?' · '+lastCount:'');
+  if(VIEW==='jobs'){const L=$('log');if(L){const atB=L.scrollTop+L.clientHeight>=L.scrollHeight-40;L.textContent=LINES.join('\n')+'\n'+(j.current||'');if(atB)L.scrollTop=L.scrollHeight}
+   const p=$('jobpipe');if(p)p.innerHTML=pipeHtml();if(was!==j.running)vJobs()}
+  if(was&&!j.running){refresh(1);if(j.info&&j.info.action==='new_area')boot();if(VIEW==='settings')loadComp()}
+  drawNav();
+ }catch(e){}INPOLL=false;if(!once)setTimeout(poll,1000)}
+
+/* ---------------- knowledge ---------------- */
+function vKnowledge(){const A=ST.areas.filter(a=>a.books>=1||a.distilled);
+ const card=a=>{const f=JSON.stringify({domain:a.name}).replace(/'/g,'&#39;');return `<div class="card" style="margin:0;display:flex;flex-direction:column;gap:10px">
+  <h2 style="margin:0">${esc(a.name)}${a.review?'<span class="tag w">review waiting</span>':''}<span class="sp"></span><span style="font-size:.85rem;font-weight:600">${fmt(a.books)} books</span></h2>
+  <div style="display:flex;gap:18px;flex-wrap:wrap"><div><div style="font-size:1.6rem;font-weight:700">${fmt(a.distilled)}</div><div style="font-size:.8rem;font-weight:700">ITEMS</div></div>
+   <div><div style="font-size:1.6rem;font-weight:700">${a.cards?'✓':'—'}</div><div style="font-size:.8rem;font-weight:700">ANKI DECK</div></div>
+   <div><div style="font-size:1.6rem;font-weight:700">${a.encyclopedia||'—'}</div><div style="font-size:.8rem;font-weight:700">ENCYCLOPEDIA</div></div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+   ${a.review?`<button class="btn" onclick='showFile("d_next",${f})'>Read the review</button><button class="btn pri" onclick='run("d_approve",${f})'>Approve</button><button class="btn dang" onclick='run("d_undo",${f})'>Undo</button>`
+    :a.distilled?`<button class="btn pri" data-run onclick='run("d_next",${f})'>Distil the next book</button>`:`<button class="btn pri" data-run onclick='run("d_try",${f})'>Try on a sample</button>`}
+   ${a.mindmap?`<button class="btn" onclick='openView("d_mindmap",${f})'>Mind map</button>`:''}
+   ${a.distilled&&!a.review?`<button class="btn" data-run onclick='run("d_cards",${f})'>${a.cards?'Update':'Make'} Anki cards</button>`:''}
+   ${a.distilled?`<button class="btn" onclick='showFile("d_status",${f})'>Status</button>`:''}
+  </div></div>`};
+ $('view').innerHTML=`<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-bottom:16px">${A.map(card).join('')}</div>
+ ${group('5',false,'All Destileria tools')}${group('6',false,'Anki cards – all tools')}${group('7',false,'Encyclopedia (optional)')}`;hookTopics()}
+
+/* ---------------- quality ---------------- */
+async function vQuality(){$('view').innerHTML='<div class="empty">Loading …</div>';const E=await api('/api/eval');const H=E.history,L=H[H.length-1],P=H[H.length-2];
+ const val=(r,path)=>path.reduce((o,k)=>o==null?null:o[k],r);
+ const tile=(l,path,good)=>{const v=L?val(L,path):null,pv=P?val(P,path):null;const d=v!=null&&pv!=null?Math.round((v-pv)*100):null;
+  const better=d!=null&&d!==0&&(d>0)===good;
+  return `<div class="kpi" style="cursor:default"><span class="l">${l}</span><span class="v">${v==null?'—':Math.round(v*100)+' %'}</span><span class="n" style="${d?`color:var(--${better?'ok':'err'})`:''};font-weight:700">${d==null?'first run':(d===0?'same as last time':(d>0?'▲ +':'▼ ')+d+' points – '+(better?'better':'worse'))}</span></div>`};
+ const chart=()=>{if(H.length<2)return'<div class="empty">The chart appears after the second run.</div>';const W=760,Hh=200,pad=30;
+  const ser=[['hit@5 (with reranker)',r=>val(r,['search','en+rr','hit5']),'var(--acc)'],['answers supported',r=>val(r,['answers','supported']),'var(--ok)'],['confident but unsupported',r=>val(r,['answers','unsupported']),'var(--err)']];
+  const x=i=>pad+i*(W-2*pad)/(H.length-1),y=v=>Hh-pad-v*(Hh-2*pad);
+  return `<svg viewBox="0 0 ${W} ${Hh}" style="width:100%;height:auto" preserveAspectRatio="none" role="img" aria-label="quality over time">${[0,.5,1].map(g=>`<line x1="${pad}" x2="${W-pad}" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)"/><text x="2" y="${y(g)+4}" fill="var(--ink)" font-size="11">${g*100}%</text>`).join('')}
+   ${ser.map(([n,f,c])=>{const pts=H.map((r,i)=>[x(i),f(r)]).filter(p=>p[1]!=null);return `<polyline fill="none" stroke="${c}" stroke-width="3" points="${pts.map(p=>p[0]+','+y(p[1])).join(' ')}"/>`}).join('')}</svg>
+   <div style="display:flex;gap:16px;flex-wrap:wrap;font-weight:600">${ser.map(([n,f,c])=>`<span style="display:flex;gap:6px;align-items:center"><i class="dot" style="background:${c}"></i>${n}</span>`).join('')}</div>`};
+ $('view').innerHTML=`<div class="grid kpis">${tile('FOUND IN TOP 5',['search','en+rr','hit5'],true)}${tile('FIRST HIT RIGHT',['search','en+rr','hit1'],true)}${tile('RIGHT PAGE',['pages'],true)}${tile('ANSWERS SUPPORTED',['answers','supported'],true)}${tile('CONFIDENT BUT UNSUPPORTED',['answers','unsupported'],false)}</div>
+ <div class="card"><h2>Over time<span class="sp"></span>${L?`<span style="font-size:.85rem">last run ${esc(L.date.replace('T',' ').slice(0,16))} · ${L.questions} questions</span>`:''}</h2>${H.length?chart():'<div class="empty">No measurement yet.</div>'}
+  <div style="margin-top:12px">${actionRow('eval_run')}</div></div>
+ ${group('8',false,'Checks & tools')}`}
+
+/* ---------------- search test ---------------- */
+let SRCH={q:'',area:'',rr:true,res:null,busy:false,err:''};
+function vSearch(){$('view').innerHTML=`<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+ <input id="sq" style="flex:1;min-width:280px;font-size:1.05rem" placeholder="Ask like you would ask Jan, e.g. how does a bull flag fail?" value="${esc(SRCH.q)}" onkeydown="if(event.key==='Enter')doSearch()">
+ ${sel('sarea',ST.areas.filter(a=>a.rag).map(a=>a.name),'all areas')}
+ <label style="display:flex;gap:8px;align-items:center;font-weight:600"><button class="sw" role="switch" aria-checked="${SRCH.rr}" aria-label="Reranker" onclick="SRCH.rr=!SRCH.rr;this.setAttribute('aria-checked',SRCH.rr)"></button>reranker</label>
+ <button class="btn pri" onclick="doSearch()">Search</button></div>
+ <div style="font-size:.85rem;margin-top:8px">The first search loads the model (~20–40 s); later ones take a second or two.</div></div><div id="sres"></div>`;
+ $('sarea').value=SRCH.area;drawRes()}
+function drawRes(){const el=$('sres');if(!el)return;if(SRCH.busy){el.innerHTML='<div class="empty">Searching …</div>';return}
+ if(SRCH.err){el.innerHTML=`<div class="note e">${esc(SRCH.err)}</div>`;return}if(!SRCH.res)return;
+ el.innerHTML=`<div style="font-weight:600;margin:4px 0 10px">${SRCH.res.results.length} results · ${SRCH.res.seconds} s</div>`+SRCH.res.results.map((r,i)=>`<div class="res"><div class="t"><span>${i+1}.</span><span>${esc(r.book)}</span>${r.page?`<span class="pg">p. ${r.page}${r.pages?' / '+r.pages:''}</span>`:''}<span class="tag">${esc(r.area)}</span></div>${r.heading?`<div style="font-size:.85rem;margin-top:4px">${esc(r.heading)}</div>`:''}<p>${esc(r.text)}</p></div>`).join('')}
+async function doSearch(){SRCH.q=$('sq').value;SRCH.area=$('sarea').value;SRCH.busy=true;SRCH.err='';drawRes();
+ try{SRCH.res=await api('/api/search',{q:SRCH.q,area:SRCH.area,rerank:SRCH.rr})}catch(e){SRCH.err=e.message}SRCH.busy=false;drawRes()}
+
+/* ---------------- settings ---------------- */
+let VAL={},LLM=null,KEYS={},COMP=[],CLI=[],SHOWADV=false,ERRS={};
+const strip=l=>({active:l.active,profiles:l.profiles.map(p=>({id:p.id,name:p.name,kind:p.kind,url:p.url,model:p.model,no_think:p.no_think!==false}))});
+async function loadCfg(){CFG=await api('/api/config');VAL={};KEYS={};ERRS={};LLM=strip(CFG.llm)}
+const item=k=>CFG.items.find(i=>i.key===k);
+function dirtyCount(){if(!CFG)return 0;let n=Object.keys(VAL).filter(k=>VAL[k]!==(item(k).value||'')).length;if(JSON.stringify(LLM)!==JSON.stringify(strip(CFG.llm)))n++;return n+Object.keys(KEYS).length}
+function markDirty(){const n=dirtyCount();$('savebar').style.display=n?'flex':'none';$('savemsg').textContent=`${n} unsaved change${n>1?'s':''}`}
+function tabsDef(){return [['llm','LLM'],...CFG.groups.filter(g=>g.id!=='panel').map(g=>[g.id,g.name]),['look','Look'],['components','Components'],['apps','Chat apps'],['moving','Moving'],['panel','Panel']]}
+async function vSettings(){if(!CFG){$('view').innerHTML='<div class="empty">Loading …</div>';await loadCfg()}
+ const T=tabsDef();if(!T.some(t=>t[0]===TAB))TAB='llm';
+ $('view').innerHTML=`<div class="tabs">${T.map(([id,n])=>`<button class="tab${TAB===id?' on':''}" onclick="go('settings','${id}')">${esc(n)}</button>`).join('')}</div><div id="stab"></div>`;
+ ({llm:tLlm,look:tLook,components:tComp,apps:tApps,moving:tMoving})[TAB]?({llm:tLlm,look:tLook,components:tComp,apps:tApps,moving:tMoving})[TAB]():tGroup(TAB);markDirty()}
+function ctl(i){const v=(i.key in VAL)?VAL[i.key]:i.value, eff=v!==''?v:(i.effective||i.default||'');const on=`'${i.key}'`;
+ const ch=i.choices||[];
+ if(i.type==='choice'&&ch.length===2&&ch.every(c=>['1','0'].includes(c[0])))return `<button class="sw" role="switch" aria-checked="${eff==='1'}" aria-label="${esc(i.label)}" onclick="setv(${on},this.getAttribute('aria-checked')==='true'?'0':'1');this.setAttribute('aria-checked',VAL[${on}]==='1')"></button>`;
+ if(i.type==='choice'&&ch.length<=3&&ch.every(c=>c[0]!==''))return `<div class="seg">${ch.map(c=>`<button class="${eff===c[0]?'on':''}" onclick="setv(${on},'${esc(c[0])}');tGroup(TAB)" title="${esc(c[1])}">${esc(c[1].split(' – ')[0])}</button>`).join('')}</div>`;
+ if(i.type==='choice')return `<select onchange="setv(${on},this.value)">${ch.map(c=>`<option value="${esc(c[0])}"${eff===c[0]?' selected':''}>${esc(c[1])}</option>`).join('')}</select>`;
+ if(i.type==='float'&&i.min!=null&&i.max!=null&&i.max<=1)return `<input type="range" min="${i.min}" max="${i.max}" step="0.05" value="${esc(eff||0)}" style="width:220px;accent-color:var(--acc)" oninput="this.nextElementSibling.textContent=Number(this.value).toFixed(2);setv(${on},this.value)" aria-label="${esc(i.label)}"><b style="width:44px">${eff?Number(eff).toFixed(2):''}</b>`;
+ const w=i.type==='int'||i.type==='float'?'130px':(i.type==='path'||i.type==='file'?'420px':'300px');
+ return `<input ${i.type==='int'||i.type==='float'?'type="number" step="any"':'type="text"'} style="width:${w};max-width:100%" value="${esc(v)}" placeholder="${esc(i.effective||i.default||'')}" oninput="setv(${on},this.value)" aria-label="${esc(i.label)}">`}
+function setv(k,v){VAL[k]=String(v).trim();delete ERRS[k];const r=$('s_'+k);if(r)r.classList.toggle('ch',VAL[k]!==(item(k).value||''));markDirty()}
+function reset(k){VAL[k]='';tGroup(TAB);markDirty()}
+function setRow(i){const cur=(i.key in VAL)?VAL[i.key]:i.value;const chg=cur!==(i.value||''),set=cur!=='';
+ const tip=`${i.help?i.help+'\n\n':''}Setting: ${i.key}\nDefault: ${i.default||'(empty)'}${i.source==='environment'&&!set?'\nNow from the Windows environment: '+i.effective:''}${i.rebuild?'\n\n⚠ Changing it means the RAG database must be built again.':''}${i.restart==='chat'?'\n\nRestart the servers in your chat app afterwards.':''}`;
+ return `<div class="set${chg?' ch':''}${ERRS[i.key]?' bad':''}" id="s_${i.key}"><div class="k">${esc(i.label)}<button class="ib" title="${esc(tip)}" aria-label="About" onclick="showText(${esc(JSON.stringify(i.label))},${esc(JSON.stringify(tip))})">i</button>${i.rebuild?'<span class="tag e">rebuild</span>':''}</div>
+  <div class="ctl">${ctl(i)}${set?`<button class="btn sm" onclick="reset('${i.key}')" title="back to the default">Reset</button>`:''}</div>${ERRS[i.key]?`<div style="width:100%;font-weight:700;color:var(--err)">${esc(ERRS[i.key])}</div>`:''}</div>`}
+function tGroup(g){const G=CFG.groups.find(x=>x.id===g);if(!G)return;const its=CFG.items.filter(i=>i.group===g);const adv=its.filter(i=>i.advanced&&!i.value&&!(i.key in VAL));
+ const main=its.filter(i=>!adv.includes(i));
+ $('stab').innerHTML=`<div class="card" style="max-width:980px">${main.map(setRow).join('')}
+  ${adv.length?`<div class="set"><button class="btn sm" onclick="SHOWADV=!SHOWADV;tGroup(TAB)">${SHOWADV?'▾ Hide':'▸ Show'} advanced (${adv.length})</button></div>${SHOWADV?adv.map(setRow).join(''):''}`:''}</div>
+  ${g==='tools'?`<div class="note i" style="max-width:980px">In use now · Python: ${esc(CFG.tools.python)} · Node.js: ${esc(CFG.tools.node||'not found')} · Tesseract: ${esc(CFG.tools.tesseract||'not found')}</div>`:''}`}
+function discard(){VAL={};KEYS={};ERRS={};LLM=strip(CFG.llm);vSettings()}
+async function saveCfg(){const values={};for(const k in VAL)if(VAL[k]!==(item(k).value||''))values[k]=VAL[k];
+ try{const r=await api('/api/config',{values,llm:LLM,keys:KEYS});await loadCfg();let m='✅ Saved.';
+  if(r.restart.includes('chat'))m+=' Restart the LocalRAG servers in your chat app to use the new values.';if(r.restart.includes('panel'))m+=' Restart the panel for this change.';
+  if(r.rebuild.length)m+=' ⚠ The RAG database must be built again ('+r.rebuild.join(', ')+').';vSettings();refresh(1);toast(m)}
+ catch(e){ERRS={};for(const line of e.message.split('\n')){const i=CFG.items.find(x=>line.startsWith(x.label+':'));if(i)ERRS[i.key]=line}vSettings();$('savebar').style.display='flex';$('savemsg').textContent='Not saved: '+e.message}}
+function toast(m){const t=document.createElement('div');t.className='note ok';t.style.cssText='position:fixed;right:24px;bottom:24px;z-index:60;max-width:520px;box-shadow:0 6px 24px rgba(0,0,0,.35)';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),7000)}
+/* LLM */
+function tLlm(){const K=CFG.llm.kinds;
+ $('stab').innerHTML=`${CFG.secrets_unreadable?'<div class="note e">The saved keys belong to another Windows user or computer – enter them again.</div>':''}
+ ${LLM.profiles.map((p,ix)=>{const has=(CFG.llm.profiles.find(x=>x.id===p.id)||{}).has_key;const act=LLM.active===p.id;
+  return `<div class="card" style="max-width:980px;${act?'border:2px solid var(--acc)':''}"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+   ${act?'<span class="tag llm">IN USE</span>':`<button class="btn sm" onclick="LLM.active='${p.id}';markDirty();tLlm()">Use this one</button>`}
+   <input value="${esc(p.name)}" style="flex:1;min-width:220px;font-weight:700;font-size:1.05rem" oninput="LLM.profiles[${ix}].name=this.value;markDirty()" aria-label="Name">
+   <button class="btn" onclick="testP(${ix})">Test connection</button><button class="btn dang sm" onclick="delP(${ix})">Delete</button></div>
+   <div class="set"><div class="k">Kind</div><div class="ctl"><select onchange="kind(${ix},this.value)">${K.map(k=>`<option value="${k.id}"${k.id===p.kind?' selected':''}>${esc(k.name)}</option>`).join('')}</select></div></div>
+   <div class="set"><div class="k">Address</div><div class="ctl"><input style="width:420px;max-width:100%" value="${esc(p.url)}" placeholder="http://host:8000/v1" oninput="LLM.profiles[${ix}].url=this.value.trim();markDirty()"></div></div>
+   <div class="set"><div class="k">Model</div><div class="ctl"><input list="ml_${ix}" style="width:300px" value="${esc(p.model)}" placeholder="empty = the first the server lists" oninput="LLM.profiles[${ix}].model=this.value.trim();markDirty()"><datalist id="ml_${ix}"></datalist><button class="btn sm" onclick="models(${ix})">Load models</button></div></div>
+   <div class="set"><div class="k">API key<button class="ib" title="Stored encrypted for your Windows user (secrets.dat). Never shown again, never sent to the chat apps." aria-label="About">i</button></div><div class="ctl"><input type="password" autocomplete="off" style="width:300px" placeholder="${has?'saved – type to replace':'none'}" value="${esc(KEYS[p.id]||'')}" oninput="if(this.value.trim())KEYS['${p.id}']=this.value.trim();else delete KEYS['${p.id}'];markDirty()">${has?`<button class="btn sm dang" onclick="KEYS['${p.id}']='';markDirty();this.textContent='will be removed'">Remove</button>`:''}</div></div>
+   <div class="set"><div class="k">Qwen: thinking off<button class="ib" title="Faster, cleaner answers from Qwen. Switch off for servers that refuse unknown fields (OpenAI)." aria-label="About">i</button></div><div class="ctl"><button class="sw" role="switch" aria-checked="${p.no_think!==false}" aria-label="Thinking off" onclick="LLM.profiles[${ix}].no_think=!(LLM.profiles[${ix}].no_think!==false);this.setAttribute('aria-checked',LLM.profiles[${ix}].no_think);markDirty()"></button></div></div>
+   <div id="res_${ix}"></div></div>`}).join('')}
+ ${LLM.profiles.length?'':'<div class="note w" style="max-width:980px">No LLM server yet – add one.</div>'}
+ <button class="btn" onclick="addP()">+ Add LLM server</button>`}
+function kind(ix,k){const p=LLM.profiles[ix],d=CFG.llm.kinds.find(x=>x.id===k);p.kind=k;if(d&&d.url&&(!p.url||CFG.llm.kinds.some(x=>x.url===p.url)))p.url=d.url;markDirty();tLlm()}
+function addP(){const id=Math.random().toString(36).slice(2,10);LLM.profiles.push({id,name:'New LLM server',kind:'openai',url:'',model:'',no_think:true});if(!LLM.active)LLM.active=id;markDirty();tLlm()}
+function delP(ix){if(!confirm('Delete this LLM server and its saved key?'))return;const id=LLM.profiles[ix].id;LLM.profiles.splice(ix,1);if(LLM.active===id)LLM.active=(LLM.profiles[0]||{}).id||'';markDirty();tLlm()}
+async function testP(ix){const r=$('res_'+ix);r.innerHTML='<div class="note i">Testing …</div>';
+ try{const j=await api('/api/llm/test',{profile:LLM.profiles[ix],key:KEYS[LLM.profiles[ix].id]||''});
+  r.innerHTML=j.ok?`<div class="note ok">✓ Works – ${esc(j.model)} answered “${esc(j.reply)}” in ${j.ms} ms.${j.note?' ⚠ '+esc(j.note):''}</div>`:`<div class="note e">✕ ${esc(j.error)}</div>`}catch(e){r.innerHTML=`<div class="note e">✕ ${esc(e.message)}</div>`}}
+async function models(ix){const r=$('res_'+ix);try{const j=await api('/api/llm/models',{profile:LLM.profiles[ix],key:KEYS[LLM.profiles[ix].id]||''});
+ if(!j.ok){r.innerHTML=`<div class="note e">✕ ${esc(j.error)}</div>`;return}$('ml_'+ix).innerHTML=j.models.map(m=>`<option value="${esc(m)}">`).join('');
+ r.innerHTML=`<div class="note ok">${j.models.length} model(s): ${esc(j.models.join(', '))}</div>`;if(!LLM.profiles[ix].model&&j.models.length===1){LLM.profiles[ix].model=j.models[0];markDirty();tLlm()}}catch(e){r.innerHTML=`<div class="note e">✕ ${esc(e.message)}</div>`}}
+/* look */
+function tLook(){const th=store.get('theme','dark'),sz=store.get('size','1');
+ $('stab').innerHTML=`<div class="card" style="max-width:980px">
+ <div class="set"><div class="k">Theme</div><div class="seg"><button class="${th==='dark'?'on':''}" onclick="store.set('theme','dark');applyLook();tLook()">Dark</button><button class="${th==='light'?'on':''}" onclick="store.set('theme','light');applyLook();tLook()">Light</button></div></div>
+ <div class="set"><div class="k">Text size</div><div class="seg">${[['1','Normal'],['2','Larger'],['3','Largest']].map(([v,n])=>`<button class="${sz===v?'on':''}" onclick="store.set('size','${v}');applyLook();tLook()">${n}</button>`).join('')}</div></div>
+ <div class="set"><div class="k">Explanations</div><div>behind the <span class="ib" style="display:inline-flex;align-items:center;justify-content:center">i</span> buttons – click or hover</div></div></div>`}
+/* components */
+async function loadComp(){try{COMP=await api('/api/components')}catch(e){COMP=[]}if(VIEW==='settings'&&TAB==='components')tComp(true)}
+function tComp(have){if(!have){$('stab').innerHTML='<div class="empty">Checking …</div>';loadComp();return}
+ $('stab').innerHTML=`<div class="card" style="max-width:980px"><h2>Everything inside the MCP folder<button class="ib" title="Downloaded into MCP\\runtime. Nothing is installed into Windows – the whole folder can be copied to another computer." aria-label="About">i</button></h2>
+ ${COMP.map(c=>`<div class="row"><i class="dot ${c.ok?'g':c.required?'y':'o'}"></i><div style="flex:1;min-width:240px"><div style="font-weight:700">${esc(c.name)}</div><div style="font-size:.87rem">${esc(c.detail)}</div></div>${c.action&&META.actions[c.action]?`<button class="btn${c.ok?'':' pri'}" data-run onclick="run('${c.action}')">${c.ok?'Update / repair':'Download'}</button>`:''}</div>`).join('')}
+ <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-run onclick="run('comp_core')">Download everything missing</button><button class="btn" onclick="tComp()">Check again</button></div></div>
+ <div class="card" style="max-width:980px"><h2>What this computer can run</h2>${actionRow('hw_check')}${actionRow('docling_install')}${actionRow('rr_download')}</div>`}
+/* chat apps */
+async function tApps(){$('stab').innerHTML='<div class="empty">Checking …</div>';try{CLI=await api('/api/clients')}catch(e){CLI=[]}
+ $('stab').innerHTML=`<div class="card" style="max-width:980px"><h2>Chat apps<button class="ib" title="Adds books, knowledge, local-rag and filesystem to the app. The app gets only this folder's Python + a script – no keys, no settings. Other servers in the app stay as they are. The app's previous settings file is kept next to it." aria-label="About">i</button></h2>
+ ${CLI.map(c=>{let st,dot;if(!c.writable){dot='o';st='Import the list in Cherry Studio: Settings → MCP Servers → Add → Import from JSON'}
+  else if(!c.installed){dot='o';st='not found on this computer'}else if(c.error){dot='r';st=c.error}else if(c.ok){dot='g';st='connected – everything points to this folder'}
+  else{dot='y';st='needs an update: '+Object.entries(c.servers||{}).filter(([k,v])=>v!=='ok').map(([k,v])=>`${k} (${v==='old'?'old paths':'missing'})`).join(', ')}
+  if(c.running&&c.writable)st+=' · close it before connecting';
+  const b=!c.writable?`<button class="btn" onclick="copyJson()">Copy server list</button>`:c.installed?`<button class="btn${c.ok?'':' pri'}" data-run onclick="run('client_${c.id}')">${c.ok?'Write again':'Connect'}</button>`:'';
+  return `<div class="row"><i class="dot ${dot}"></i><div style="flex:1;min-width:240px"><div style="font-weight:700">${esc(c.name)}</div><div style="font-size:.87rem">${esc(st)}</div></div>${b}</div>`}).join('')}</div>
+ <div class="card" style="max-width:980px"><h2>Answers only from your books</h2><div>Paste <code>app\\jan_assistant_prompt.md</code> into Jan → Assistants → Instructions: search first, cite (book, p. N), say “not in your books” when nothing fits.</div></div>`}
+async function copyJson(){const t=await (await fetch('/api/clients/json')).text();try{await navigator.clipboard.writeText(t);toast('Copied. Cherry Studio: Settings → MCP Servers → Add → Import from JSON → paste.')}catch(e){showText('Copy this',t)}}
+function tMoving(){$('stab').innerHTML=`<div class="card" style="max-width:980px"><h2>Moving to another computer<button class="ib" title="Old computer: Prepare, then copy the MCP folder to a USB stick. New computer: Setup_LocalRAG.bat, then Check. Nothing is converted or embedded again." aria-label="About">i</button></h2>${['move_prepare','move_check','move_fix','move_undo','jan_config','jan_write'].map(i=>actionRow(i)).join('')}</div>`}
+function tPanel(){tGroup('panel')}
+
+/* ---------------- duplicates review (step 2) ---------------- */
+let DUP={plan:[],check:[]},DIRTY=false;
+async function openDup(){DUP=await api('/api/dup');DIRTY=false;$('dupm').style.display='flex';dupListView()}
+function dupClose(){if(DIRTY&&!confirm('You have unsaved decisions. Close without saving?'))return;$('dupm').style.display='none';refresh(1)}
+const kindPill=k=>k=='duplicate'?'<span class="tag">same book</span>':'<span class="tag w">'+esc(k&&k.startsWith('other')?'other edition / partly same':(k||'manual'))+'</span>';
+function dupListView(){$('dupback').style.display='none';$('dupt').textContent='Review duplicates';
+ const P=DUP.plan,open=P.filter(x=>x.exists),moved=P.length-open.length;
+ let h=`<p style="margin-top:0">Red goes to _duplicates · green stays. Nothing moves until “Apply approved duplicates”.</p>`;
+ if(P.length&&!open.length)h+=`<div class="note i">All ${P.length} pairs were already moved. Run “Find duplicates” for a new plan.</div>`;
+ else if(moved)h+=`<label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" ${window.SHOWMOVED?'checked':''} onchange="window.SHOWMOVED=this.checked;dupListView()"> show ${moved} pairs already moved</label>`;
+ h+=`<div class="wrapx"><table class="t dp"><tr><th>OK</th><th>GOES</th><th>STAYS</th><th>SAME</th><th>TYPE</th><th></th></tr>`;
+ P.forEach((it,i)=>{if(!it.exists&&!window.SHOWMOVED&&open.length)return;h+=`<tr style="${it.exists?'':'opacity:.5'}"><td><input type="checkbox" ${it.approved?'checked':''} ${it.exists?'':'disabled'} onchange="DUP.plan[${i}].approved=this.checked;DIRTY=true;dupBar()"></td>
+  <td style="color:var(--err);word-break:break-all">${esc(it.drop)}</td><td style="color:var(--ok);word-break:break-all">${esc(it.keep)}${it.keep_exists===false?' <span class="tag e">missing!</span>':''}</td>
+  <td>${Math.round((it.similarity||0)*100)}%</td><td>${kindPill(it.kind)}</td><td style="white-space:nowrap">${it.exists?`<button class="btn sm" onclick="dupCompare('p',${i})">Compare</button> <button class="btn sm" onclick="dupSwap(${i})">Swap</button>`:''}</td></tr>`});
+ if(!P.length)h+=`<tr><td colspan="6">No plan yet – run “Find duplicates” first.</td></tr>`;h+='</table></div>';
+ if(DUP.check.length){h+=`<h3>To check by hand – similar content, different titles</h3><div class="wrapx"><table class="t dp"><tr><th>BOOK A</th><th>BOOK B</th><th>SAME</th><th></th></tr>`;
+  DUP.check.forEach((c,i)=>{h+=`<tr><td style="word-break:break-all">${esc(c.a)}</td><td style="word-break:break-all">${esc(c.b)}</td><td>${Math.round(c.similarity*100)}%</td><td><button class="btn sm" onclick="dupCompare('c',${i})">Compare</button></td></tr>`});h+='</table></div>'}
+ $('dupbody').innerHTML=h;dupBar()}
+function dupBar(){const P=DUP.plan.filter(x=>x.exists),a=P.filter(x=>x.approved).length;
+ $('dupbar').innerHTML=`<span style="flex:1;font-weight:600">${a} of ${P.length} approved</span><button class="btn" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>{if(x.exists)x.approved=true});DIRTY=true;dupListView()">Approve all</button>
+  <button class="btn" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>x.approved=false);DIRTY=true;dupListView()">Reject all</button><button class="btn pri" ${P.length?'':'disabled'} onclick="dupSave()">Save decisions</button>`}
+function dupSwap(i){const it=DUP.plan[i];[it.drop,it.keep]=[it.keep,it.drop];DIRTY=true;it.exists=true;dupListView()}
+async function dupSave(){try{const r=await api('/api/dup',{plan:DUP.plan.filter(x=>x.exists)});DIRTY=false;toast(`Saved. ${r.approved} pairs approved. Next: “Apply approved duplicates”.`);DUP=await api('/api/dup');dupListView()}catch(e){alert(e.message)}}
+async function dupCompare(src,i){const it=src=='p'?DUP.plan[i]:DUP.check[i],A=src=='p'?it.drop:it.a,B=src=='p'?it.keep:it.b;
+ $('dupback').style.display='';$('dupt').textContent='Compare side by side';$('dupbody').innerHTML='<div class="empty">Loading both books …</div>';
+ const [a,b]=await Promise.all([api('/api/books?rel='+encodeURIComponent(A)),api('/api/books?rel='+encodeURIComponent(B))]);
+ const card=(k,role)=>!k.exists?`<div class="bk"><h3>${esc(k.rel)}</h3><p>File not found.</p></div>`:`<div class="bk ${role}"><h3 style="margin-top:0">${role=='keep'?'STAYS':role=='drop'?'GOES':''} · ${esc(k.file_name)}</h3>
+  <div style="font-size:.87rem;margin-bottom:8px">${esc(k.folder)} · ${k.mb} MB · ${fmt(k.words)} words · ${k.code_blocks} code blocks · year ${esc(k.year)} · edition ${esc(k.edition)}</div>
+  <b>Headings</b><ul>${k.headings.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul><b>Beginning</b><pre>${esc(k.start)}</pre><b>Middle</b><pre>${esc(k.middle)}</pre></div>`;
+ $('dupbody').innerHTML=`<p style="margin-top:0">Content similarity: <b>${Math.round((it.similarity||0)*100)}%</b>. The beginning often differs (cover, preface) even for the same book.</p><div class="cmp">${card(a,src=='p'?'drop':'')}${card(b,src=='p'?'keep':'')}</div>`;
+ $('dupbar').innerHTML=src=='p'?`<span class="sp"></span><button class="btn pri" onclick="DUP.plan[${i}].approved=true;DIRTY=true;dupListView()">Approve (red goes)</button><button class="btn" onclick="dupSwap(${i});DUP.plan[${i}].approved=true;dupListView()">Keep the red one instead</button><button class="btn" onclick="DUP.plan[${i}].approved=false;DIRTY=true;dupListView()">Not a duplicate</button>`
+  :`<span style="flex:1">Same book? Which copy stays:</span><button class="btn" onclick="dupAdd('${esc(B)}','${esc(A)}',${it.similarity})">Keep A</button><button class="btn" onclick="dupAdd('${esc(A)}','${esc(B)}',${it.similarity})">Keep B</button><button class="btn" onclick="dupListView()">Different books</button>`}
+function dupAdd(drop,keep,sim){DUP.plan.push({drop,keep,similarity:sim,kind:'manual',approved:true,exists:true,keep_exists:true});DUP.check=DUP.check.filter(c=>!((c.a==drop&&c.b==keep)||(c.a==keep&&c.b==drop)));DIRTY=true;dupListView()}
+
+/* ---------------- start ---------------- */
+async function refresh(force){try{ST=await api('/api/status'+(force?'?refresh=1':''));if(VIEW!=='settings'&&VIEW!=='jobs'&&VIEW!=='search')draw();else drawNav()}catch(e){}}
+async function boot(){META=await api('/api/meta');await refresh();route()}
+window.addEventListener('beforeunload',e=>{if(dirtyCount()){e.preventDefault();e.returnValue=''}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeM()}});
+route();boot().then(()=>{poll();setInterval(()=>refresh(),60000)});
+</script></body></html>

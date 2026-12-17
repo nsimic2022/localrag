@@ -1,5 +1,7 @@
 import json
 
+import clients
+import config
 import move_pc
 
 OLD = r"C:\Users\nsimic\Downloads\MCP"
@@ -30,41 +32,61 @@ def test_mask_secrets_never_keeps_keys():
     assert LAPTOP["mcpServers"]["serper"]["env"]["SERPER_API_KEY"] == "abc123secret"     # original untouched
 
 
-def test_new_computer_gets_new_paths_and_old_servers(tmp_path, monkeypatch):
-    root = tmp_path / "LocalRAG"
-    monkeypatch.setattr(move_pc, "ROOT", root)
-    monkeypatch.setattr(move_pc, "APP", root / "app")
-    monkeypatch.setattr(move_pc, "RAG_DB", root / "RAG_DB")
-    monkeypatch.setattr(move_pc, "MODELS", root / "Models")
-    monkeypatch.setattr(move_pc, "find_npx", lambda: r"C:\Program Files\nodejs\npx.cmd")
-    monkeypatch.setattr(move_pc.sys, "executable", r"C:\Python313\python.exe")
-    monkeypatch.setenv("JAN_API_URL", "http://10.254.249.12:8000/v1/chat/completions")
-    monkeypatch.setenv("JAN_MODEL", "qwen4-35b-a3b")
-    monkeypatch.delenv("RAG_DEVICE", raising=False)
+def test_roles_old_and_new_style():
+    roles = {n: clients.role(s) for n, s in LAPTOP["mcpServers"].items()}
+    assert roles == {"knowledge": "knowledge", "filesystem": "filesystem", "books": "books", "local-rag": "local-rag",
+                     "sequential-thinking": "", "serper": ""}
+    assert {clients.role(s) for s in clients.servers().values()} == {"books", "knowledge", "local-rag", "filesystem"}
+
+
+def test_new_computer_gets_plain_python_entries(monkeypatch):
+    monkeypatch.setattr(config, "python_exe", lambda values=None: r"E:\LocalRAG\runtime\python\cpython-3.12\python.exe")
     saved, _ = move_pc.mask_secrets(LAPTOP)
     fresh = {"mcpServers": {"Jan Browser MCP": {"command": "npx", "args": ["-y", "search-mcp-server@latest"], "active": True}}}
     cfg, notes = move_pc.build_jan_config(fresh, saved)
     s = cfg["mcpServers"]
-    text = json.dumps(cfg)
-    assert OLD.replace("\\", "\\\\") not in text and "Python315" not in text       # no old path anywhere in LocalRAG servers
-    assert s["books"]["command"] == r"C:\Python313\python.exe"
-    assert s["books"]["env"] == {"JAN_API_URL": "http://10.254.249.12:8000/v1/chat/completions", "JAN_MODEL": "qwen4-35b-a3b"}
-    lr = s["local-rag"]["env"]
-    assert lr["DB_PATH"] == str(root / "RAG_DB") and lr["RAG_HYBRID_WEIGHT"] == "0.8"    # tuned value kept
-    assert lr["RAG_RERANK_CMD"].startswith(r"C:\Python313\python.exe ") and "--query {query} --top {top}" in lr["RAG_RERANK_CMD"]
-    assert s["local-rag"]["command"] == r"C:\Program Files\nodejs\npx.cmd"
-    assert s["filesystem"]["args"][-1] == str(root / "Documents")
-    assert "Jan Browser MCP" in s and "sequential-thinking" in s                    # this PC's + old PC's servers
+    py = r"E:\LocalRAG\runtime\python\cpython-3.12\python.exe"
+    assert s["books"] == {"command": py, "args": [str(clients.APP / "books_mcp_server.py")], "env": {"PYTHONIOENCODING": "utf-8"},
+                          "type": "stdio", "active": True}
+    assert s["local-rag"]["args"] == [str(clients.APP / "mcp_launch.py"), "local-rag"]
+    assert s["filesystem"]["args"] == [str(clients.APP / "mcp_launch.py"), "filesystem"]
+    text = json.dumps({k: s[k] for k in ("books", "knowledge", "local-rag", "filesystem")})
+    assert "Python315" not in text and "JAN_" not in text and "RAG_" not in text      # no settings, no keys in the app
+    assert "Jan Browser MCP" in s and "sequential-thinking" in s
     assert s["serper"]["active"] is False and s["serper"]["env"]["SERPER_API_KEY"] == move_pc.HIDDEN
-    assert "JAN_API_KEY" not in s["books"]["env"]                                     # placeholder never written
-    assert any("serper" in n and "SERPER_API_KEY" in n for n in notes)
     assert cfg["mcpSettings"]["toolCallTimeoutSeconds"] == 300
+    assert any("SERPER_API_KEY" in n for n in notes)
 
 
-def test_existing_names_are_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(move_pc, "ROOT", tmp_path)
-    cur = {"mcpServers": {"Moje knjige": {"command": "py", "args": [r"D:\x\app\books_mcp_server.py"], "active": False}}}
-    cfg, _ = move_pc.build_jan_config(cur, None)
-    assert "Moje knjige" in cfg["mcpServers"] and "books" not in cfg["mcpServers"]
+def test_adopt_moves_old_values_into_settings():
+    took = clients.adopt(LAPTOP)
+    d = config.load()
+    assert d["values"]["RAG_HYBRID_WEIGHT"] == "0.8"
+    assert "RAG_DTYPE" not in d["values"]                                     # same as default: not copied
+    assert d["llm"]["profiles"][0]["url"] == "http://10.254.249.5:8000/v1" and d["llm"]["active"] == "imported"
+    assert any("RAG_HYBRID_WEIGHT" in t for t in took)
+    assert clients.adopt(LAPTOP) == [] or all("LLM" not in t for t in clients.adopt(LAPTOP))
+
+
+def test_write_claude_desktop_keeps_other_servers(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    f = tmp_path / "Claude" / "claude_desktop_config.json"
+    f.parent.mkdir()
+    f.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "globalShortcut": "Ctrl+Space"}), encoding="utf-8")
+    assert clients.write("claude") == 0
+    cfg = json.loads(f.read_text(encoding="utf-8"))
+    assert set(cfg["mcpServers"]) == {"other", "books", "knowledge", "local-rag", "filesystem"}
+    assert cfg["globalShortcut"] == "Ctrl+Space" and "type" not in cfg["mcpServers"]["books"]
+    assert len(list(f.parent.glob("claude_desktop_config.before_localrag_*.json"))) == 1
+    st = {c["id"]: c for c in clients.status()}
+    assert st["claude"]["ok"] is True and st["jan"]["ok"] is False
+
+
+def test_existing_names_are_kept():
+    cur = {"mcpServers": {"Moje knjige": {"command": "py", "args": [r"D:\x\app\books_mcp_server.py"], "active": False},
+                          "books2": {"command": "py", "args": [r"D:\y\app\books_mcp_server.py"]}}}
+    cfg, notes = clients.merge(cur, "jan")
+    assert "Moje knjige" in cfg["mcpServers"] and "books" not in cfg["mcpServers"] and "books2" not in cfg["mcpServers"]
     assert cfg["mcpServers"]["Moje knjige"]["active"] is False
     assert set(cfg["mcpServers"]) == {"Moje knjige", "knowledge", "local-rag", "filesystem"}
+    assert any("duplicate" in n for n in notes)

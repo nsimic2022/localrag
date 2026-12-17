@@ -17,6 +17,7 @@ Writes Reports\\eval_report.md (this run vs the previous one) and Reports\\eval\
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import json
 import os
@@ -109,7 +110,7 @@ def llm(system: str, user: str, max_tokens: int = 500) -> str:
     from rerank import _model, _post
     r = _post({"model": _model(), "temperature": 0, "max_tokens": max_tokens,
                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-               "chat_template_kwargs": {"enable_thinking": False}})
+               **config.no_think()})
     return r["choices"][0]["message"]["content"] or ""
 
 

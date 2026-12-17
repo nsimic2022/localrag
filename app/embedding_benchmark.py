@@ -22,6 +22,7 @@ Resumable: stop with Ctrl+C (or "Stop" in the panel) and run again – finished 
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import json
 import os
@@ -85,7 +86,7 @@ class Rag:
         env.update(extra_env or {})
         env["PATH"] = str(Path(npx).parent) + os.pathsep + env.get("PATH", "")
         kw = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
-        self.p = subprocess.Popen([npx, "-y", "mcp-local-rag"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([npx, "-y", "mcp-local-rag@0.23.5"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, env=env, cwd=str(DOK), text=True,
                                   encoding="utf-8", errors="replace", **kw)
         self.q = queue.Queue()
@@ -201,7 +202,7 @@ def make_questions(books: list, n: int, path: Path) -> list:
         try:
             res = _post({"model": _model(), "temperature": 0.3, "max_tokens": 300,
                          "messages": [{"role": "system", "content": QSYS}, {"role": "user", "content": para}],
-                         "chat_template_kwargs": {"enable_thinking": False}})
+                         **config.no_think()})
             txt = res["choices"][0]["message"]["content"]
             j = json.loads(re.search(r"\{.*\}", txt, re.S).group(0))
             if j.get("en") and j.get("sr"):

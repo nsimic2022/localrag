@@ -11,6 +11,7 @@ Used by the Books MCP server (tool find_page) and by evaluate.py.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import re
 import sys

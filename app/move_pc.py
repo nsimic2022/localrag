@@ -15,6 +15,7 @@ Nothing is deleted. The RAG database keeps its previous version (LanceDB), JSON 
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import argparse
 import contextlib
 import getpass
@@ -392,99 +393,38 @@ def mask_secrets(cfg: dict) -> tuple[dict, list]:
 
 def _role(srv: dict) -> str:
     """Which LocalRAG server this entry is (whatever the user named it)."""
-    a = " ".join(str(x) for x in [srv.get("command", "")] + list(srv.get("args") or []))
-    if "books_mcp_server.py" in a:
-        return "books"
-    if "knowledge_mcp_server.py" in a:
-        return "knowledge"
-    if "mcp-local-rag" in a:
-        return "local-rag"
-    if "server-filesystem" in a and re.search(r"[\\/](Documents|Dokumenti)\b", a):
-        return "filesystem"
-    return ""
-
-
-def _model() -> dict:
-    m = {"MODEL_NAME": "Xenova/multilingual-e5-large", "RAG_DTYPE": "q8"}
-    with contextlib.suppress(Exception):
-        j = json.loads((RAG_DB / "_model.json").read_text(encoding="utf-8"))
-        m.update({k: j[k] for k in m if j.get(k)})
-    return m
-
-
-def localrag_servers(old: dict) -> dict:
-    """The four LocalRAG servers with the paths of THIS computer; extra settings of the old entries are kept."""
-    py = sys.executable
-    if py.lower().endswith("pythonw.exe"):
-        py = py[:-5] + ".exe"
-    npx = find_npx() or "npx"
-    llm = {k: os.environ[k] for k in ("JAN_API_URL", "JAN_MODEL") if os.environ.get(k)}
-    docs = str(ROOT / "Documents")
-    m = _model()
-    new = {
-        "books": {"command": py, "args": [str(APP / "books_mcp_server.py")], "env": dict(llm)},
-        "knowledge": {"command": py, "args": [str(APP / "knowledge_mcp_server.py")], "env": dict(llm)},
-        "local-rag": {"command": npx, "args": ["-y", "mcp-local-rag@0.23.5"],
-                      "env": {"BASE_DIR": docs, "DB_PATH": str(RAG_DB), "CACHE_DIR": str(MODELS),
-                              "MODEL_NAME": m["MODEL_NAME"], "RAG_DTYPE": m["RAG_DTYPE"],
-                              "RAG_HYBRID_WEIGHT": "0.6",
-                              "RAG_RERANK_CMD": f"{py} {APP / 'rerank.py'} --query {{query}} --top {{top}}",
-                              "RAG_RERANK_TIMEOUT_MS": "30000", **llm}},
-        "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", docs], "env": {}},
-    }
-    if os.environ.get("RAG_DEVICE") == "dml":
-        new["local-rag"]["env"]["RAG_DEVICE"] = "dml"
-    for role, srv in new.items():
-        o = old.get(role) or {}
-        oenv = o.get("env") or {}
-        keep = {k: v for k, v in oenv.items() if k not in srv["env"] and v != HIDDEN
-                and not re.search(r"[A-Za-z]:\\|/", str(v))}
-        if role == "local-rag":                       # your tuned values win over the defaults
-            for k in ("RAG_HYBRID_WEIGHT", "RAG_RERANK_TIMEOUT_MS", "RAG_DEVICE"):
-                if oenv.get(k):
-                    srv["env"][k] = oenv[k]
-        for k in ("JAN_API_URL", "JAN_MODEL"):
-            if k not in srv["env"] and oenv.get(k):
-                srv["env"][k] = oenv[k]
-        srv["env"].update(keep)
-        srv["type"] = "stdio"
-        srv["active"] = o.get("active", True)
-    return new
+    import clients
+    return clients.role(srv)
 
 
 def build_jan_config(current: dict | None, saved: dict | None) -> tuple[dict, list]:
-    """This computer's Jan config + the servers from the old computer + LocalRAG servers with new paths."""
+    """This computer's Jan config + the servers from the old computer + LocalRAG's servers for this folder."""
+    import clients
     notes = []
     cfg = json.loads(json.dumps(current or {"mcpServers": {}}))
     cfg.setdefault("mcpServers", {})
     if saved and not cfg.get("mcpSettings") and saved.get("mcpSettings"):
         cfg["mcpSettings"] = saved["mcpSettings"]
-    names = {}                                        # role -> name used in Jan (current first, then old)
-    old_by_role = {}
-    for src in (saved or {}).get("mcpServers", {}), cfg["mcpServers"]:
-        for n, srv in src.items():
-            r = _role(srv)
-            if r:
-                names[r] = n
-                old_by_role[r] = srv
-    for n, srv in ((saved or {}).get("mcpServers") or {}).items():    # other servers of the old computer
-        if _role(srv) or n in cfg["mcpServers"]:
-            continue
+    have = {_role(v) for v in cfg["mcpServers"].values() if _role(v)}
+    for n, srv in ((saved or {}).get("mcpServers") or {}).items():
         srv = json.loads(json.dumps(srv))
+        r = _role(srv)
+        if r:                                         # keep the name it had on the old computer
+            if r not in have and n not in cfg["mcpServers"]:
+                cfg["mcpServers"][n] = srv
+            continue
+        if n in cfg["mcpServers"]:
+            continue
         need = [k for k, v in (srv.get("env") or {}).items() if v == HIDDEN]
         if need:
             srv["active"] = False
             notes.append(f"'{n}' needs {', '.join(need)} – enter it in Jan, then switch the server on")
         cfg["mcpServers"][n] = srv
         notes.append(f"'{n}' taken over from the old computer")
-    for role, srv in localrag_servers(old_by_role).items():
-        n = names.get(role, role)
-        changed = cfg["mcpServers"].get(n) != srv
-        cfg["mcpServers"][n] = {**(cfg["mcpServers"].get(n) or {}), **srv}
-        if changed:
-            notes.append(f"'{n}': paths of this computer ({srv['command']})")
+    cfg, n2 = clients.merge(cfg, "jan")
+    notes += n2
     if not os.environ.get("JAN_API_KEY"):
-        notes.append("JAN_API_KEY is not set – if the LLM server needs a key: setx JAN_API_KEY <key>, then restart Jan")
+        notes.append("No LLM key saved – if the server needs one: ⚙ Settings → LLM → key")
     return cfg, notes
 
 
@@ -495,7 +435,14 @@ def jan_config(write: bool) -> int:
         current = json.loads(cur_p.read_text(encoding="utf-8")) if cur_p else None
     with contextlib.suppress(Exception):
         saved = json.loads(JAN_SAVED.read_text(encoding="utf-8")) if JAN_SAVED.exists() else None
+    if write:
+        import clients
+        took = clients.adopt(current) + clients.adopt(saved)
+    else:
+        took = []
     cfg, notes = build_jan_config(current, saved)
+    if took:
+        notes.append("moved into ⚙ Settings: " + ", ".join(took))
     REPORTS.mkdir(exist_ok=True)
     JAN_NEW.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
     say(f"Jan settings on this computer: {cur_p or 'not found (Jan not installed or never started)'}")

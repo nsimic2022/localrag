@@ -18,6 +18,7 @@ Re-importing the .apkg updates existing cards (stable IDs) – your Anki review 
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import hashlib
 import html
 import json

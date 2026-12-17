@@ -112,3 +112,22 @@ def test_new_area_and_mind_map_routes(panel):
     (root / "Documents" / "_Destileria" / "Python" / "mindmap.html").write_text("<html>map</html>", encoding="utf-8")
     with urllib.request.urlopen(base + "/view/mindmap?domain=Python", timeout=10) as r:
         assert r.headers["Content-Type"].startswith("text/html") and b"map" in r.read()
+
+
+def test_app_page_status_areas_and_quality(panel):
+    base, root = panel
+    with urllib.request.urlopen(base + "/", timeout=10) as r:
+        html = r.read().decode()
+    assert "LocalRAG" in html and "vSettings" in html and "openDup" in html
+    st = _get(base + "/api/status?refresh=1")
+    assert {"books", "cleaned", "rag", "chunks", "distilled", "review"} <= set(st["totals"])
+    assert any(a["name"] == "Python" for a in st["areas"])
+    ev = root / "Reports" / "eval"
+    ev.mkdir(parents=True, exist_ok=True)
+    (ev / "history.jsonl").write_text('{"date": "2026-12-17T10:00:00", "search": {"en+rr": {"hit5": 0.8}}}\n', encoding="utf-8")
+    assert _get(base + "/api/eval")["history"][0]["search"]["en+rr"]["hit5"] == 0.8
+    with pytest.raises(urllib.error.HTTPError) as e:
+        _post(base + "/api/search", {"q": "  "})
+    assert e.value.code == 400
+    cfg = _get(base + "/api/config")
+    assert any(g["id"] == "rag" for g in cfg["groups"]) and "secret" not in json.dumps(cfg).lower().replace("secrets_unreadable", "")

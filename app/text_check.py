@@ -24,6 +24,7 @@ The score is problems per 10,000 words; 0–2 good, 2–10 look at it, >10 bad.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import re
 import sys

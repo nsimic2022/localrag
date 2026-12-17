@@ -11,6 +11,7 @@ Reads only; the --install step only runs pip.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import ctypes
 import json

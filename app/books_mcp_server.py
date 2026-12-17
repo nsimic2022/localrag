@@ -48,6 +48,7 @@ Usage
 
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import base64
 import contextlib
 import io
@@ -97,6 +98,7 @@ def _dir(new: str, old: str) -> Path:
 
 INPUT_DIR = Path(os.environ.get("INPUT_DIR", str(_dir("Input_Books", "Ulaz_Knjige"))))
 OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", str(_dir("Documents", "Dokumenti"))))
+DONE_DIR = Path(os.environ.get("DONE_DIR", str(_dir("Input_Done", "Ulaz_Gotovo"))))
 TESSERACT_CMD = os.environ.get("TESSERACT_CMD", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 OCR_LANG = os.environ.get("OCR_LANG", "auto")            # "auto" = eng (+ srp_latn if installed)
 OCR_SCREENSHOTS = os.environ.get("OCR_SCREENSHOTS", "1") == "1"   # OCR of images with code in text books
@@ -1393,7 +1395,7 @@ def _rag_cmd(*sub: str) -> Optional[List[str]]:
     npx = _find_npx()
     if not npx:
         return None
-    cmd = [npx, "-y", "mcp-local-rag", "--db-path", str(RAG_DB_PATH), "--cache-dir", str(RAG_CACHE_DIR)]
+    cmd = [npx, "-y", "mcp-local-rag@0.23.5", "--db-path", str(RAG_DB_PATH), "--cache-dir", str(RAG_CACHE_DIR)]
     if RAG_MODEL_NAME:
         cmd += ["--model-name", RAG_MODEL_NAME]
     return cmd + list(sub)
@@ -1531,7 +1533,7 @@ def _text_model() -> str:
 def _llm_text(system: str, user: str) -> str:
     payload = {"model": _text_model(), "temperature": 0, "max_tokens": 4000,
                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-               "chat_template_kwargs": {"enable_thinking": False}}
+               **config.no_think()}
     data = JanVision._http("POST", JAN_API_URL, payload, timeout=300)
     return re.sub(r"<think>.*?</think>", "", data["choices"][0]["message"]["content"] or "", flags=re.S).strip()
 
@@ -2176,7 +2178,7 @@ def reconvert_cli(args: list, force: bool = False) -> None:
         PDF_ENGINE = args[args.index("--engine") + 1].lower()
     else:
         PDF_ENGINE = "docling"
-    roots = [INPUT_DIR, _dir("Input_Done", "Ulaz_Gotovo")]
+    roots = [INPUT_DIR, DONE_DIR]
     key = _norm(Path(want).stem)
     hits = []
     for root in roots:
@@ -2246,7 +2248,7 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
     if fitz is None:
         return "❌ PyMuPDF is not installed"
     originals: Dict[str, Path] = {}
-    for root in (_dir("Input_Done", "Ulaz_Gotovo"), INPUT_DIR):
+    for root in (DONE_DIR, INPUT_DIR):
         if root.exists():
             for f in root.rglob("*.pdf"):
                 originals.setdefault(_norm(f.stem), f)
@@ -2348,7 +2350,7 @@ def add_figures_existing(domain: str = "", progress=print) -> str:
 
 def move_done_books() -> str:
     """Moves books that are already converted and cleaned from Input_Books to Input_Done (deletes nothing)."""
-    done_dir = _dir("Input_Done", "Ulaz_Gotovo")
+    done_dir = DONE_DIR
     plan = BookConverter(use_vision=False).plan()
     moved, skipped, log = 0, [], []
     for src, cat, dst, done in plan:

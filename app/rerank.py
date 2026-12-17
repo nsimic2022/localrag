@@ -25,6 +25,7 @@ onnxruntime yet). Standard library otherwise.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import contextlib
 import json
 import os
@@ -83,7 +84,7 @@ def llm_scores(query: str, texts: list) -> list:
     user = f"QUESTION: {query}\n\nPASSAGES:\n" + "\n\n".join(parts)
     res = _post({"model": _model(), "temperature": 0, "max_tokens": 400,
                  "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
-                 "chat_template_kwargs": {"enable_thinking": False}})
+                 **config.no_think()})
     txt = res["choices"][0]["message"]["content"]
     m = re.search(r"\{.*\}", txt, re.S)
     scores = json.loads(m.group(0))["scores"] if m else re.findall(r"\d+", txt)

@@ -16,6 +16,7 @@ refuses to mix two different models in one database.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import json
 import threading
 import os

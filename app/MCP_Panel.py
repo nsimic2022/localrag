@@ -9,6 +9,8 @@ and keeps the full output of every job in Logs\\.
 """
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
+import contextlib
 import json
 import os
 import re
@@ -34,8 +36,9 @@ def _dir(base: Path, new: str, old: str) -> Path:
     return o if (o.exists() and not n.exists()) else n
 
 
-DOCS = _dir(MCP, "Documents", "Dokumenti")
-INPUT = _dir(MCP, "Input_Books", "Ulaz_Knjige")
+DOCS = Path(os.environ["OUTPUT_DIR"]) if os.environ.get("OUTPUT_DIR") else _dir(MCP, "Documents", "Dokumenti")
+INPUT = Path(os.environ["INPUT_DIR"]) if os.environ.get("INPUT_DIR") else _dir(MCP, "Input_Books", "Ulaz_Knjige")
+RAG_DB = Path(os.environ.get("RAG_DB_PATH") or MCP / "RAG_DB")
 KNOWLEDGE = _dir(DOCS, "_Knowledge", "_Znanje")
 REPORTS = _dir(MCP, "Reports", "_reports")
 DUP_PLAN = REPORTS / "duplicates_plan.json"
@@ -43,9 +46,8 @@ DUP_CHECK = REPORTS / "duplicates_check.json"
 PANEL_DIR = MCP / "Logs" if (MCP / "Logs").exists() or not (REPORTS / "panel").exists() else REPORTS / "panel"
 LOG_DIR = PANEL_DIR / "jobs" if PANEL_DIR.name == "Logs" else PANEL_DIR / "logs"
 HIST = PANEL_DIR / "history.jsonl"
-SETTINGS = APP / "panel_settings.json" if (APP / "panel_settings.json").exists() or APP != MCP else MCP / "panel_settings.json"
 PORT = int(os.environ.get("MCP_PANEL_PORT", "8765"))
-PY = sys.executable
+PY = config.python_exe()          # the Python in MCP\\runtime when it is there
 BOOKS = str(APP / "books_mcp_server.py")
 KNOW = str(APP / "knowledge_mcp_server.py")
 BENCH = str(APP / "embedding_benchmark.py")
@@ -54,6 +56,8 @@ RERANK = str(APP / "rerank.py")
 LEARN = str(APP / "learn.py")
 DISTILL = str(APP / "destileria.py")
 MOVE = str(APP / "move_pc.py")
+COMP = str(APP / "components.py")
+CLIENTS = str(APP / "clients.py")
 HW = str(APP / "hardware.py")
 EVAL = str(APP / "evaluate.py")
 BOOK_EXT = {".pdf", ".epub", ".txt"}
@@ -61,37 +65,12 @@ BOOK_EXT = {".pdf", ".epub", ".txt"}
 # ---------------------------------------------------------------------------
 #  Settings (passed to every job started from the panel)
 # ---------------------------------------------------------------------------
-DEFAULTS = {
-    "JAN_API_URL": os.environ.get("JAN_API_URL", "http://127.0.0.1:1337/v1/chat/completions"),
-    "JAN_MODEL": os.environ.get("JAN_MODEL", ""),
-    "KNOWLEDGE_CODE_DOCKER": os.environ.get("KNOWLEDGE_CODE_DOCKER", os.environ.get("ZNANJE_KOD_DOCKER", "0")),
-    "RAG_AUTO_INGEST": os.environ.get("RAG_AUTO_INGEST", "1"),
-    "RAG_DB_PATH": os.environ.get("RAG_DB_PATH", ""),
-    "RAG_MODEL_NAME": os.environ.get("RAG_MODEL_NAME", ""),
-    "RAG_DTYPE": os.environ.get("RAG_DTYPE", ""),
-    "RAG_DEVICE": os.environ.get("RAG_DEVICE", "cpu"),
-    "PDF_ENGINE": os.environ.get("PDF_ENGINE", "standard"),
-}
-
-
 def load_settings() -> dict:
-    s = dict(DEFAULTS)
-    try:
-        saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
-        if "ZNANJE_KOD_DOCKER" in saved:                     # settings saved by the old Serbian panel
-            saved.setdefault("KNOWLEDGE_CODE_DOCKER", saved.pop("ZNANJE_KOD_DOCKER"))
-        s.update({k: v for k, v in saved.items() if k in DEFAULTS})
-    except Exception:
-        pass
-    return s
-
-
-def save_settings(d: dict) -> None:
-    s = load_settings()
-    for k in DEFAULTS:
-        if k in d:
-            s[k] = str(d[k]).strip()
-    SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+    """The values in effect (⚙ Settings → settings.json, applied by config)."""
+    config.apply()
+    keys = ["JAN_API_URL", "JAN_MODEL", "KNOWLEDGE_CODE_DOCKER", "RAG_AUTO_INGEST", "RAG_DB_PATH", "RAG_MODEL_NAME",
+            "RAG_DTYPE", "RAG_DEVICE", "PDF_ENGINE", "LOCALRAG_LLM_NAME"]
+    return {k: os.environ.get(k, "") for k in keys}
 
 
 def domains() -> list:
@@ -487,6 +466,21 @@ ACTIONS = {
                      when="Before and after every change: new reranker, other keyword weight, re-converted books, a new database.",
                      why="Numbers instead of a feeling – you see at once whether a change helped or hurt.",
                      cmd=lambda p: [PY, EVAL], file=f"{REPORTS.name}/eval_report.md"),
+    "comp_core": dict(section="settings", name="Download the runtime (Python, packages, Node.js, Tesseract)", duration="5–20 min",
+                      cmd=lambda p: [PY, COMP, "install", "core"]),
+    "comp_python": dict(section="settings", name="Download Python into the folder", duration="1–3 min",
+                        cmd=lambda p: [PY, COMP, "install", "python", "packages"]),
+    "comp_packages": dict(section="settings", name="Install / repair the Python packages", duration="1–5 min",
+                          cmd=lambda p: [PY, COMP, "install", "packages"]),
+    "comp_node": dict(section="settings", name="Download Node.js (LTS) into the folder", duration="1–3 min",
+                      cmd=lambda p: [PY, COMP, "install", "node", "npm"]),
+    "comp_npm": dict(section="settings", name="Download the Node packages (mcp-local-rag, filesystem)", duration="1–5 min",
+                     cmd=lambda p: [PY, COMP, "install", "npm"]),
+    "comp_tesseract": dict(section="settings", name="Download Tesseract OCR into the folder", duration="1–5 min",
+                           cmd=lambda p: [PY, COMP, "install", "tesseract"]),
+    "client_jan": dict(section="settings", name="Connect Jan", duration="seconds", cmd=lambda p: [PY, CLIENTS, "write", "jan"]),
+    "client_claude": dict(section="settings", name="Connect Claude Desktop", duration="seconds",
+                          cmd=lambda p: [PY, CLIENTS, "write", "claude"]),
     "move_prepare": dict(section="8", name="Prepare for moving to another computer", duration="1–2 min",
                          what="Counts every folder, notes where the MCP folder is and reads the RAG database, then writes "
                               "MOVE_INFO.json and Reports\\move_prepare.md: the exact copy command for the USB stick, how big it "
@@ -557,8 +551,8 @@ class Job:
                 raise RuntimeError("Another job is running – wait for it or stop it.")
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             jid = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + aid
+            config.apply()                          # the latest ⚙ Settings
             env = dict(os.environ)
-            env.update({k: v for k, v in load_settings().items() if v != ""})
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYTHONUNBUFFERED"] = "1"
             flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
@@ -644,7 +638,9 @@ _cache_lock = threading.Lock()
 def _qwen_ok(url: str):
     base = url.split("/chat/completions")[0]
     try:
-        with urllib.request.urlopen(base + "/models", timeout=3) as r:
+        key = os.environ.get("JAN_API_KEY", "")
+        req = urllib.request.Request(base + "/models", headers={"Authorization": f"Bearer {key}"} if key else {})
+        with urllib.request.urlopen(req, timeout=3) as r:
             return r.status == 200
     except Exception:
         return False
@@ -669,10 +665,94 @@ def _docker_state():
         return "not running"
 
 
+# ---------------------------------------------------------------------------
+#  Search test (one mcp-local-rag process, kept open: the model loads once) and quality history
+# ---------------------------------------------------------------------------
+_SEARCH = {"rag": None, "lock": threading.Lock()}
+
+
+def search(q: str, area: str = "", use_rerank: bool = True, limit: int = 8) -> dict:
+    import cite
+    import embedding_benchmark as EB
+    q = (q or "").strip()[:500]
+    if not q:
+        raise ValueError("Type a question or some words")
+    t0 = time.time()
+    with _SEARCH["lock"]:
+        if _SEARCH["rag"] is None or _SEARCH["rag"].p.poll() is not None:
+            m = {"MODEL_NAME": "Xenova/multilingual-e5-large", "RAG_DTYPE": "q8"}
+            with contextlib.suppress(Exception):
+                m.update({k: v for k, v in json.loads((RAG_DB / "_model.json").read_text(encoding="utf-8")).items() if k in m and v})
+            _SEARCH["rag"] = EB.Rag(RAG_DB, m, os.environ.get("RAG_DEVICE", "cpu"),
+                                    {"RAG_HYBRID_WEIGHT": os.environ.get("RAG_HYBRID_WEIGHT", "0.6")})
+        args = {"query": q, "limit": 20 if use_rerank else limit}
+        if area:
+            args["scope"] = str(DOCS / area)
+        res = _SEARCH["rag"].tool("query_documents", args)
+    res = res if isinstance(res, list) else (res.get("results", []) if isinstance(res, dict) else [])
+    t_search = time.time() - t0
+    if use_rerank and res:
+        from rerank import rerank
+        res = rerank(q, res, limit)
+    res = res[:limit]
+    out = []
+    for r in res:
+        fp = str(r.get("filePath", ""))
+        text = re.sub(r"<!--.*?-->", "", r.get("text", ""), flags=re.S).strip()
+        c = cite.page_for(fp, text, DOCS) if fp else {}
+        parts = re.split(r"[\\/]", fp)
+        dom = next((parts[i + 1] for i in range(len(parts) - 1) if parts[i].lower() in ("documents", "dokumenti")), "")
+        out.append({"book": re.sub(r"_+", " ", Path(parts[-1]).stem) if fp else "?", "area": dom,
+                    "page": c.get("page"), "pages": c.get("pages"), "heading": c.get("heading", ""),
+                    "text": text[:700], "rel": c.get("book", "")})
+    return {"results": out, "seconds": round(time.time() - t0, 1), "search_seconds": round(t_search, 1)}
+
+
+def eval_history() -> dict:
+    h = []
+    f = REPORTS / "eval" / "history.jsonl"
+    with contextlib.suppress(Exception):
+        h = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()][-30:]
+    return {"history": h, "report": (REPORTS / "eval_report.md").exists()}
+
+
+def area_stats(books: dict, cleaned: dict, knowledge_rows: list) -> tuple:
+    """Per area: books, cleaned, in the RAG database, distilled items, pending review, cards, encyclopedia."""
+    rag, chunks = {}, 0
+    try:
+        prog = json.loads((RAG_DB / "_progress.json").read_text(encoding="utf-8"))
+        for k, v in prog.items():
+            parts = re.split(r"[\\/]", k)
+            chunks += v if isinstance(v, int) else 0
+            if len(parts) > 1 and not parts[0].startswith("_"):
+                rag[parts[0]] = rag.get(parts[0], 0) + 1
+    except Exception:
+        pass
+    krow = {r["domain"]: r for r in knowledge_rows}
+    out = []
+    for dom in domains():
+        dd = DOCS / "_Destileria" / dom
+        items = pending = 0
+        with contextlib.suppress(Exception):
+            items = len(json.loads((dd / "items.json").read_text(encoding="utf-8")))
+        with contextlib.suppress(Exception):
+            pending = bool(json.loads((dd / "batches.json").read_text(encoding="utf-8")).get("pending"))
+        k = krow.get(dom, {})
+        out.append({"name": dom, "books": books.get(dom, 0), "cleaned": cleaned.get(dom, 0), "rag": rag.get(dom, 0),
+                    "distilled": items, "review": pending, "cards": (dd / f"{dom}_destileria.apkg").exists(),
+                    "mindmap": (dd / "mindmap.html").exists(),
+                    "encyclopedia": f"{k.get('done', 0)}/{k.get('topic', 0)}" if k.get("has_map") else ""})
+    t = {"books": sum(books.values()), "cleaned": sum(cleaned.values()), "rag": sum(rag.values()), "chunks": chunks,
+         "distilled": sum(a["distilled"] for a in out), "areas": len([a for a in out if a["books"]]),
+         "distilled_areas": len([a for a in out if a["distilled"]]), "review": [a["name"] for a in out if a["review"]],
+         "cards": len([a for a in out if a["cards"]])}
+    return out, t
+
+
 def compute_status() -> dict:
     s = load_settings()
     md_names, cleaned, total = {}, 0, 0
-    per_domain_books = {}
+    per_domain_books, per_domain_cleaned = {}, {}
     for p in DOCS.rglob("*.md") if DOCS.exists() else []:
         if p.parts and ({"_Knowledge", "_Znanje"} & set(p.parts)) or p.name.startswith("_"):
             continue
@@ -680,11 +760,13 @@ def compute_status() -> dict:
         parts = p.relative_to(DOCS).parts
         dom = parts[0] if len(parts) > 1 else ""
         per_domain_books[dom] = per_domain_books.get(dom, 0) + 1
+        per_domain_cleaned.setdefault(dom, 0)
         md_names[re.sub(r"[^a-z0-9]", "", p.stem.lower())] = p
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
                 if re.search(r"<!-- (cleaned|sredjeno):", f.read(800)):
                     cleaned += 1
+                    per_domain_cleaned[dom] = per_domain_cleaned.get(dom, 0) + 1
         except Exception:
             pass
     waiting = done_in_input = None
@@ -769,7 +851,11 @@ def compute_status() -> dict:
                             + " → “Export + cards + Anki”.", "l_all"))
     if not [x for x in rec if x[0] != "!"]:
         rec.append(("✓", "Everything is up to date. Next: add new books, or distil a domain with Destileria (step 5) and make its cards (step 6).", ""))
+    areas, totals = area_stats(per_domain_books, per_domain_cleaned, rows)
     return {"time": datetime.now().strftime("%H:%M:%S"), "waiting": waiting, "done_in_input": done_in_input,
+            "areas": areas, "totals": totals, "llm_name": os.environ.get("LOCALRAG_LLM_NAME", ""),
+            "llm_model": os.environ.get("JAN_MODEL", ""), "llm_key": bool(os.environ.get("JAN_API_KEY")),
+            "rag_device": os.environ.get("RAG_DEVICE", "cpu"), "rag_dtype": os.environ.get("RAG_DTYPE", "q8"),
             "md_total": total, "md_cleaned": cleaned, "disk_gb": disk_gb, "knowledge": rows, "qwen": qwen,
             "docker": docker, "next_steps": [{"step": k, "text": t, "action": a} for k, t, a in rec], "settings": s}
 
@@ -895,7 +981,24 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
-            return self._send(200, PAGE, "text/html; charset=utf-8")
+            return self._send(200, page(), "text/html; charset=utf-8")
+        if u.path == "/settings":                    # old address of the settings page
+            return self._send(200, '<meta http-equiv="refresh" content="0;url=/#settings">', "text/html; charset=utf-8")
+        if u.path == "/api/config":
+            import settings_api
+            return self._send(200, settings_api.describe())
+        if u.path == "/api/components":
+            import components
+            return self._send(200, components.status())
+        if u.path == "/api/clients":
+            import clients
+            return self._send(200, clients.status())
+        if u.path == "/api/clients/json":
+            import clients
+            return self._send(200, json.dumps({"mcpServers": clients.servers()}, ensure_ascii=False, indent=2),
+                              "application/json; charset=utf-8")
+        if u.path == "/api/eval":
+            return self._send(200, eval_history())
         if u.path == "/api/meta":
             acts = {k: {kk: vv for kk, vv in a.items() if kk not in ("cmd", "file_fn")} | {"has_file": bool(a.get("file") or a.get("file_fn"))}
                     for k, a in ACTIONS.items()}
@@ -958,342 +1061,27 @@ class H(BaseHTTPRequestHandler):
                 if JOB.running() and JOB.info and JOB.info.get("action", "").startswith("dup"):
                     raise RuntimeError("A duplicates job is running – wait for it to finish.")
                 return self._send(200, {"ok": True, "approved": dup_save(data.get("plan", []))})
-            if u.path == "/api/settings":
-                save_settings(data)
-                status(True)
-                return self._send(200, {"ok": True})
+            if u.path == "/api/config":
+                import settings_api
+                r = settings_api.save(data)
+                _cache["t"] = 0                       # the panel recomputes its status on the next refresh
+                return self._send(200, r)
+            if u.path == "/api/search":
+                return self._send(200, search(data.get("q", ""), data.get("area", ""), bool(data.get("rerank", True))))
+            if u.path == "/api/llm/test":
+                import settings_api
+                return self._send(200, settings_api.llm_test(data.get("profile") or {}, data.get("key") or None))
+            if u.path == "/api/llm/models":
+                import settings_api
+                return self._send(200, settings_api.llm_models(data.get("profile") or {}, data.get("key") or None))
         except Exception as e:
             return self._send(400, {"ok": False, "error": str(e)})
         return self._send(404, {"error": "not found"})
 
 
-PAGE = r"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>LocalRAG</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-:root{--bg:#f5f6f8;--card:#fff;--ink:#000;--mut:#000;--line:#b8bec9;--acc:#1747b8;--ok:#16a34a;--warn:#f59e0b;--err:#dc2626;--off:#9aa3b2}
-*{box-sizing:border-box}body{margin:0;font:500 14.5px/1.45 system-ui,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased;background:var(--bg);color:var(--ink)}
-header{background:#1d2330;color:#fff;padding:10px 18px;display:flex;align-items:center;gap:16px;position:sticky;top:0;z-index:5}
-header h1{font-size:17px;margin:0;font-weight:600}header .sp{flex:1}
-header button{background:#344054;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer}
-.wrap{display:grid;grid-template-columns:minmax(480px,1.1fr) minmax(420px,1fr);gap:14px;padding:14px}
-.col{display:flex;flex-direction:column;gap:12px;min-width:0}
-.wrap>.col:last-child{position:sticky;top:60px;align-self:start}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.card h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-.card h2 .n{display:inline-block;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;text-align:center;font-size:13px;line-height:22px}
-.sub{color:var(--mut);margin:-4px 0 10px;font-size:13px}
-.dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:middle;flex:none}
-.g{background:var(--ok)}.y{background:var(--warn)}.r{background:var(--err)}.o{background:var(--off)}
-.sys{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
-.tile{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
-.tile .v{font-size:19px;font-weight:700;display:flex;align-items:center;gap:8px}.tile .l{color:var(--mut);font-size:13px}
-table.dom{width:100%;border-collapse:collapse;font-size:13.5px}
-table.dom th{color:#000;font-weight:700;font-size:13px;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
-table.dom td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
-table.dom .c{text-align:center}table.dom tr:last-child td{border-bottom:0}
-.legend{display:flex;gap:14px;color:var(--mut);font-size:13px;margin-top:8px;flex-wrap:wrap}.legend span{display:flex;align-items:center;gap:5px}
-.rec{display:flex;gap:10px;align-items:center;padding:7px 10px;border-radius:8px;background:#eef4ff;margin-top:6px}
-.rec.warn{background:#fdecec}.rec .k{font-weight:700;color:var(--acc);min-width:16px;text-align:center}.rec.warn .k{color:var(--err)}.rec .t{flex:1}
-.act{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:start}
-.act:first-of-type{border-top:0;padding-top:2px}.act .nm{font-weight:600}
-.act .ds{grid-column:1/2;color:var(--mut);font-size:13px}.act .ds b{color:#000;font-weight:700}
-.act .bt{grid-row:1/3;grid-column:2;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
-.act .pr{grid-column:1/3;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-button.run{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
-button.run:disabled{background:#6b7280;cursor:not-allowed}button.sec{background:#fff;color:var(--acc);border:1px solid var(--acc)}
-button.lnk{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font-size:13px}
-select,input{border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;background:#fff}
-.vpn{font-size:13px;color:#8a3300;font-weight:600;border:1px solid #fcd9b6;border-radius:4px;padding:0 4px;margin-left:6px}
-/* pipeline */
-.pipe{display:flex;gap:6px;margin:4px 0 10px;flex-wrap:wrap}
-.stg{flex:1;min-width:90px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:13px;text-align:center;background:#fafbfc;color:var(--mut)}
-.stg b{display:block;font-size:13px;color:#000}.stg.done{background:#e8f7ee;border-color:#b7e4c7}.stg.done b{color:var(--ok)}
-.stg.now{background:#eef4ff;border-color:var(--acc);box-shadow:0 0 0 2px #dbe7ff}.stg.now b{color:var(--acc)}
-.stg.skip{background:#f2f4f7;border-style:dashed}.stg.skip b{color:#222}.stg i{display:block;font-style:normal;font-size:13px;color:#8a3300;margin-top:2px}
-.bar{height:6px;background:#eef0f3;border-radius:99px;overflow:hidden;margin-bottom:8px}.bar i{display:block;height:100%;background:var(--acc);width:0}
-.cnt{font-size:13px;color:var(--mut);margin-bottom:4px}
-#log{background:#0f1420;color:#fff;font:13.5px/1.45 Consolas,ui-monospace,monospace;border-radius:8px;padding:10px;height:40vh;overflow:auto;white-space:pre-wrap;word-break:break-word}
-#cur{color:#cfe0ff}.jobh{display:flex;gap:8px;align-items:center;margin-bottom:8px}.jobh .t{flex:1;font-weight:600}
-button.stop{background:var(--err);color:#fff;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}
-table.h{width:100%;border-collapse:collapse;font-size:13px}table.h td,table.h th{padding:5px 6px;border-top:1px solid var(--line);text-align:left}
-table.h th{color:var(--mut);font-weight:600;border-top:0}
-.modal{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;z-index:9}
-.modal .box{background:#fff;border-radius:10px;width:min(1000px,92vw);height:84vh;display:flex;flex-direction:column}
-.modal .hd{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}.modal .hd b{flex:1}
-.modal pre{margin:0;padding:12px 14px;overflow:auto;flex:1;font:12.5px/1.45 Consolas,monospace;white-space:pre-wrap}
-.set label{display:block;font-size:13px;color:var(--mut);margin-top:8px}.set input,.set select{width:100%}
-nav.steps{display:flex;gap:6px;flex-wrap:wrap}
-nav.steps button{background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer;font-size:13px}
-/* duplicates review */
-#dupm .box{width:min(1400px,96vw);height:92vh}
-.dbody{flex:1;overflow:auto;padding:10px 14px}
-table.dp{width:100%;border-collapse:collapse;font-size:13px}table.dp td,table.dp th{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
-table.dp th{color:var(--mut);font-weight:600;text-align:left;font-size:13px}table.dp tr.done td{color:#000!important;text-decoration:line-through}
-button.mini{background:#fff;color:var(--acc);border:1px solid var(--acc);border-radius:5px;padding:2px 8px;font-size:13px;cursor:pointer;margin:1px 2px}
-button.mini:hover,button.sec:hover{background:#eef4ff}.intro{margin:0 0 8px;font-size:13px;color:#000}
-.note{margin:0 0 10px;padding:10px 12px;border-radius:8px;background:#fff7e6;border:1px solid #f5c26b;color:#4a2c00;font-size:13px}
-.dbar button{white-space:nowrap}
-.pill{display:inline-block;border-radius:99px;padding:1px 8px;font-size:13px;font-weight:600}
-.pill.pg{background:#e7f6ee;color:var(--ok)}.pill.py{background:#fef3c7;color:#5c2a00}.pill.pred{background:#fdecec;color:var(--err)}
-.cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.bk{border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}.bk.keep{border-color:#86d3a5;background:#f6fcf8}.bk.drop{border-color:#f5b4b4;background:#fffafa}
-.bk h3{margin:0 0 6px;font-size:13.5px;word-break:break-all}.bk .meta{font-size:13px;color:var(--mut);margin-bottom:6px}
-.bk pre{white-space:pre-wrap;font:12px/1.4 Consolas,monospace;background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px;max-height:30vh;overflow:auto;margin:4px 0 8px}
-.bk ul{margin:4px 0 8px 16px;padding:0;font-size:13px;max-height:14vh;overflow:auto}
-.dbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);background:#fafbfc}
-@media(max-width:1050px){.wrap{grid-template-columns:1fr}.wrap>.col:last-child{position:static}.sys{grid-template-columns:repeat(2,1fr)}.cmp{grid-template-columns:1fr}}
-</style></head><body>
-<header><h1>📚 LocalRAG</h1><span id="hdr" style="font-size:13px;color:#fff"></span><span class="sp"></span>
-<span id="upd" style="font-size:13px;color:#fff"></span>
-<button onclick="refresh(1)">↻ Refresh</button><button onclick="openSet()">⚙ Settings</button></header>
-<div class="wrap">
- <div class="col">
-  <div class="card"><h2>System</h2><div class="sys" id="sys"></div></div>
-  <div class="card"><h2>Knowledge base by domain</h2>
-   <table class="dom" id="dom"></table>
-   <div class="legend"><span><i class="dot g"></i>OK / complete</span><span><i class="dot y"></i>needs attention</span>
-    <span><i class="dot r"></i>missing / error</span><span><i class="dot o"></i>not applicable</span></div>
-  </div>
-  <div class="card"><h2>Next steps</h2><div id="recs"></div></div>
-  <nav class="steps" id="nav"></nav>
-  <div id="sections" class="col"></div>
- </div>
- <div class="col">
-  <div class="card"><div class="jobh"><span class="t" id="jt">No job running</span><button class="stop" id="stopb" style="display:none" onclick="stopJob()">■ Stop</button></div>
-   <div id="pipebox" style="display:none"><div class="cnt" id="cnt"></div><div class="bar"><i id="barfill"></i></div><div class="pipe" id="pipe"></div></div>
-   <div id="log"><span style="color:#e6e9ef">Live output of the running job appears here. Every job is saved in the history below.</span></div></div>
-  <div class="card"><h2>Job history</h2><div style="max-height:34vh;overflow:auto"><table class="h" id="hist"></table></div></div>
- </div>
-</div>
-<div class="modal" id="mod" onclick="if(event.target==this)closeM()"><div class="box"><div class="hd"><b id="mt"></b><button class="lnk" onclick="closeM()">Close ✕</button></div><pre id="mb"></pre></div></div>
-<div class="modal" id="dupm"><div class="box"><div class="hd"><b id="dupt">Review duplicates</b>
-  <button class="lnk" id="dupback" style="display:none" onclick="dupListView()">← back to list</button><button class="lnk" onclick="dupClose()">Close ✕</button></div>
- <div class="dbody" id="dupbody"></div>
- <div class="dbar" id="dupbar"></div></div></div>
-<div class="modal" id="setm" onclick="if(event.target==this)this.style.display='none'"><div class="box" style="height:auto;width:min(560px,92vw)"><div class="hd"><b>Settings (apply to jobs started from the panel)</b></div>
- <div class="set" style="padding:12px 14px">
-  <label>Qwen server (JAN_API_URL)</label><input id="s_url">
-  <label>Model (JAN_MODEL)</label><input id="s_model">
-  <label>Run code tests in a Docker container (KNOWLEDGE_CODE_DOCKER)</label><select id="s_dock"><option value="1">on</option><option value="0">off</option></select>
-  <label>RAG database folder (RAG_DB_PATH) – empty = MCP\RAG_DB</label><input id="s_db" placeholder="(default: MCP\RAG_DB)">
-  <label>Embedding model (RAG_MODEL_NAME) – empty = Xenova/multilingual-e5-large. Must match the model the database was built with.</label><input id="s_model_rag" placeholder="(default: Xenova/multilingual-e5-large)">
-  <label>Model precision (RAG_DTYPE) – empty = automatic (q8 on CPU, fp16 on GPU, then whatever the database was built with)</label><input id="s_dtype" placeholder="(automatic)">
-  <label>Embedding runs on (RAG_DEVICE) – for building the RAG database</label><select id="s_dev"><option value="cpu">CPU</option><option value="dml">GPU – NVIDIA/AMD/Intel (DirectML) – only if the GPU speed test was faster</option></select>
-  <label>PDF engine for new books (PDF_ENGINE)</label><select id="s_pdf"><option value="standard">standard – PyMuPDF + Tesseract (fast, any computer)</option><option value="docling">Docling – tables, layout, better OCR (needs install; fast on NVIDIA)</option></select>
-  <div id="s_hw" class="sub" style="margin-top:6px"></div>
-  <label>Add converted / cleaned books to the RAG database automatically (RAG_AUTO_INGEST)</label><select id="s_rag"><option value="1">on – books are searchable in Jan right away</option><option value="0">off – only Markdown (faster; build the database later)</option></select>
-  <div style="margin-top:12px;display:flex;gap:8px"><button class="run" onclick="saveSet()">Save</button><button class="lnk" onclick="document.getElementById('setm').style.display='none'">Cancel</button></div>
-  <p class="sub" style="margin-top:10px">Saved in panel_podesavanja.json in the MCP folder.</p></div></div></div>
-<script>
-let META=null, OFF=0, JOBID=null, ST=null;
-const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const dot=(c,t)=>`<i class="dot ${c}" title="${esc(t)}"></i>`;
-async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});
- const ct=r.headers.get('content-type')||'';const d=ct.includes('json')?await r.json():await r.text();if(!r.ok)throw new Error(d.error||d);return d;}
-function domSel(id,opt){return `<select id="${id}">${opt?'<option value="">all domains</option>':''}${META.domains.map(o=>`<option ${!opt&&o=='Python'?'selected':''}>${esc(o)}</option>`).join('')}</select>`}
-
-/* ---------- pipeline stages (what the running job is doing right now) ---------- */
-const PIPES={
- convert:[['Read & OCR','PDF/EPUB pages → text'],['Filter & clean','headers, index, TOC, paragraphs'],['Fix code','Qwen: indentation + PEP8'],['RAG: chunk + embed','split, vectors, store'],['Book done','next book']],
- clean:[['Filter & clean','headers, index, TOC, paragraphs'],['Fix code','Qwen: indentation + PEP8'],['RAG: chunk + embed','split, vectors, store'],['Book done','next book']],
- rag:[['RAG: chunk + embed','split, vectors, store'],['Book done','next book']],
- knowledge:[['Search books','RAG queries per topic'],['Merge & write','Qwen writes the page'],['Test code','run examples (Docker)'],['Page done','next topic']]};
-function stageOf(kind,txt){const t=txt||'';
- if(kind=='convert'){if(/adding to the RAG/.test(t))return 3;if(/Qwen: code/.test(t))return 2;if(/cleaning code|text cleaned/.test(t))return 1;if(/\bpage\b|OCR|EPUB|epub|section/.test(t))return 0;if(/✅ \(|❌/.test(t))return 4;return -1;}
- if(kind=='clean'){if(/adding to the RAG|RAG/.test(t)&&!/Qwen/.test(t))return 2;if(/Qwen: code/.test(t))return 1;if(/text cleaned|cleaning|\[\d+\/\d+\]/.test(t))return 0;if(/✅/.test(t))return 3;return -1;}
- if(kind=='rag'){if(/✅|ok/.test(t))return 1;return 0;}
- if(kind=='knowledge'){if(/running the code examples/.test(t))return 2;if(/Qwen is writing/.test(t))return 1;if(/search|starting the RAG/.test(t))return 0;if(/OK |✅/.test(t))return 3;return -1;}
- return -1;}
-let lastStage=-1, lastCount='';
-function drawPipe(kind,busy,lines,cur){
- const P=PIPES[kind];if(!P){$('pipebox').style.display='none';return;}
- $('pipebox').style.display='';
- // lines of the CURRENT book/topic only (since its last [n/N] line); the stages it reached stay lit
- let k=lines.length-1;while(k>=0&&!/\[\d+\/\d+\]/.test(lines[k]))k--;
- const mine=(k>=0?lines.slice(k):lines.slice(-8)).concat(cur?[cur]:[]);
- let s=-1;for(const l of mine){const x=stageOf(kind,l);if(x>s)s=x;}
- const fin=mine.some(l=>/✅|❌/.test(l));if(fin)s=P.length-1;
- if(s<0)s=lastStage;lastStage=s;
- const txt=mine.join('\n');const ragI=P.findIndex(x=>x[0].startsWith('RAG'));
- const ragSkip=ragI>=0&&(/NOT added to RAG|RAG off|RAG database does not exist/.test(txt)||(fin&&!/adding to the RAG/.test(txt)));
- const all=(lines.join('\n')+'\n'+(cur||''));const ms=[...all.matchAll(/\[(\d+)\/(\d+)\]/g)];
- if(ms.length){const m=ms[ms.length-1];lastCount=`${kind=='knowledge'?'Topic':'Book'} ${m[1]} of ${m[2]}`;$('barfill').style.width=(100*(+m[1]-1+(s>=0?(s+1)/P.length:0))/+m[2]).toFixed(1)+'%';}
- $('cnt').textContent=(busy?'':'(finished) ')+lastCount;
- $('pipe').innerHTML=P.map(([n,d],i)=>{const skip=i==ragI&&ragSkip&&(i<=s||!busy);
-  const c=skip?'skip':(!busy||i<s||(fin&&i==s))?'done':i==s?'now':'';
-  return `<div class="stg ${c}"><b>${n}</b>${d}${skip?'<i>skipped – no RAG database yet / auto-add off</i>':''}</div>`;}).join('');}
-let ALL_LINES=[];
-
-async function build(){
- META=await api('/api/meta');
- $('hdr').textContent=META.mcp;
- $('nav').innerHTML=META.sections.map(([n,naz])=>`<button onclick="document.getElementById('sec${n}').scrollIntoView({behavior:'smooth'})">${n}. ${esc(naz)}</button>`).join('');
- let h='';
- for(const [n,naz,when] of META.sections){
-  h+=`<div class="card" id="sec${n}"><h2><span class="n">${n}</span>${esc(naz)}</h2><p class="sub">${esc(when)}</p>`;
-  for(const [id,a] of Object.entries(META.actions)){ if(a.section!=n)continue;
-   let pr='';const ps=a.params||[];
-   if(ps.includes('domain'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain');
-   if(ps.includes('domain_opt'))pr+=`<span class="sub" style="margin:0">Domain:</span>`+domSel('p_'+id+'_domain',true);
-   if(ps.includes('topic'))pr+=`<span class="sub" style="margin:0">Topic:</span><select id="p_${id}_topic" style="max-width:320px"></select>`;
-   if(ps.includes('profile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_profile"><option value="">automatic (by folder name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
-   if(ps.includes('name'))pr+=`<span class="sub" style="margin:0">Name:</span><input id="p_${id}_name" placeholder="Medicine" style="width:150px">`;
-   if(ps.includes('newprofile'))pr+=`<span class="sub" style="margin:0">Profile:</span><select id="p_${id}_newprofile"><option value="__new__">✨ new profile for this area (LLM drafts it)</option><option value="">automatic (by name)</option>${(META.profiles||[]).map(o=>`<option>${esc(o)}</option>`).join('')}</select>`;
-   if(ps.includes('book'))pr+=`<span class="sub" style="margin:0">Book (part of the PDF name):</span><input id="p_${id}_book" placeholder="Encyclopedia of Chart Patterns" style="width:260px">`;
-   if(ps.includes('books'))pr+=`<span class="sub" style="margin:0">Books:</span><input id="p_${id}_books" type="number" value="1" min="1" max="50" style="width:60px">`;
-   if(ps.includes('count'))pr+=`<span class="sub" style="margin:0">Topics:</span><input id="p_${id}_count" type="number" value="40" style="width:70px">`;
-   const btn=a.ui?`<button class="run sec" data-ui="${id}" onclick="openDup()">Open</button>`
-     :a.open?`<button class="run" onclick="openView('${id}')">Open</button><button class="lnk" onclick="run('${id}')">Rebuild</button>`
-     :`<button class="run" data-a="${id}" onclick="run('${id}')">Run</button>`;
-   h+=`<div class="act" id="act_${id}"><div class="nm">${esc(a.name)}${a.vpn?'<span class="vpn">LLM</span>':''}</div>
-    <div class="bt">${btn}${a.has_file?`<button class="lnk" onclick="showFile('${id}')">Show report</button>`:''}</div>
-    <div class="ds"><b>What:</b> ${esc(a.what)}<br><b>When:</b> ${esc(a.when)} <b>Why:</b> ${esc(a.why)} <b>Takes:</b> ${esc(a.duration)}</div>
-    ${pr?`<div class="pr">${pr}</div>`:''}</div>`;}
-  h+='</div>';}
- $('sections').innerHTML=h;
- const zt=$('p_k_topic_domain'); if(zt){zt.onchange=loadTopics;loadTopics();}
-}
-async function loadTopics(){const o=$('p_k_topic_domain').value;const t=await api('/api/topics?domain='+encodeURIComponent(o));
- $('p_k_topic_topic').innerHTML=t.length?t.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join(''):'<option value="">(this domain has no topic map)</option>';}
-function params(id){const p={};for(const k of ['domain','topic','count','profile','books','book','name','newprofile']){const e=$('p_'+id+'_'+k);if(e)p[k]=e.value;}return p;}
-function openView(id){const a=META.actions[id];const p=params(id);if(!p)return;
- const u=a.open.replace('{domain}',encodeURIComponent(p.domain||''));
- window.open(u,'mm_'+(p.domain||''),'width=1500,height=950');}
-async function run(id){const a=META.actions[id];
- if(a.vpn && ST && !ST.qwen && !confirm('The LLM server does not respond (server off / VPN?). The job will run without Qwen or fail. Run anyway?'))return;
- if(a.confirm && !confirm(a.confirm))return;
- try{await api('/api/run',{action:id,params:params(id)});poll(true);}catch(e){alert(e.message)}}
-async function stopJob(){if(confirm('Stop the job? Finished work is kept; the next run continues where it stopped.'))await api('/api/stop',{});}
-let INPOLL=false;
-async function poll(once){
- if(INPOLL){if(!once)setTimeout(()=>poll(),1000);return;}   // one request at a time, so no line is shown twice
- INPOLL=true;
- try{let j=await api('/api/job?since='+OFF);
-  if(j.info&&JOBID!==j.info.id){JOBID=j.info.id;OFF=0;ALL_LINES=[];lastStage=-1;lastCount='';$('log').innerHTML='';
-   j=await api('/api/job?since=0');}   // a new job: start its output from the first line (the loop keeps running)
-  const busy=j.running;document.querySelectorAll('button.run[data-a]').forEach(b=>b.disabled=busy);
-  $('stopb').style.display=busy?'':'none';
-  if(j.info){const o=j.info.result;$('jt').textContent=(busy?'⏳ Running: ':(o=='ok'?'✅ Finished: ':o=='stopped'?'⏹ Stopped: ':o?'⚠ Failed: ':'Last: '))+j.info.name;
-}
-  if(j.lines.length){const L=$('log');const atB=L.scrollTop+L.clientHeight>=L.scrollHeight-30;
-   const old=$('cur');if(old)old.remove();L.insertAdjacentHTML('beforeend',j.lines.map(esc).join('\n')+'\n');OFF=j.total;ALL_LINES=ALL_LINES.concat(j.lines).slice(-400);if(atB)L.scrollTop=L.scrollHeight;}
-  let t=$('cur');if(!t){$('log').insertAdjacentHTML('beforeend','<span id="cur"></span>');t=$('cur');}t.textContent=j.current||'';
-  if(j.info)drawPipe(j.info.stages,busy,ALL_LINES,j.current);
-  if(!busy&&window._wasBusy){refresh(1);loadHist();if(j.info&&j.info.action==='new_area')build();} window._wasBusy=busy;
- }catch(e){}
- INPOLL=false;
- if(!once){setTimeout(()=>poll(),1000);}
-}
-async function refresh(force){
- $('upd').textContent='updating…';
- const s=await api('/api/status'+(force?'?refresh=1':''));ST=s;
- $('upd').textContent='updated '+s.time;
- const tile=(c,v,l)=>`<div class="tile"><div class="v">${c?dot(c,l):''}${v}</div><div class="l">${l}</div></div>`;
- $('sys').innerHTML=
-  tile(s.waiting?'y':'g', s.waiting,'books waiting to convert')+
-  tile(s.md_cleaned==s.md_total?'g':'y', `${s.md_cleaned}/${s.md_total}`,'Markdown files cleaned')+
-  tile(s.qwen?'g':'r', s.qwen?'online':'offline','LLM server')+
-  tile(s.docker=='ok'?'g':s.docker=='off'?'o':'r', s.docker,'Docker code tests')+
-  tile(s.disk_gb<25?'r':s.disk_gb<60?'y':'g', s.disk_gb+' GB','free disk space')+
-  tile(s.settings.RAG_AUTO_INGEST=='0'?'y':'g', s.settings.RAG_AUTO_INGEST=='0'?'off':'on','auto-add to RAG');
- let h='<tr><th>Domain</th><th class="c">Books</th><th class="c">Encyclopedia</th><th class="c">Topics done</th><th class="c">New books</th><th class="c">Code examples</th><th></th></tr>';
- for(const z of s.knowledge){
-  if(!z.has_map){
-   h+=`<tr><td><b>${esc(z.domain)}</b></td><td class="c">${z.books}</td><td class="c">${dot(z.books>=10?'r':'o', z.books>=10?'no encyclopedia yet':'too few books for an encyclopedia')}</td>
-    <td class="c">–</td><td class="c">${dot('o','n/a')}</td><td class="c">${dot('o','n/a')}</td><td></td></tr>`;continue;}
-  const full=z.done==z.topic, enc=z.error?'r':full?'g':'y';
-  h+=`<tr><td><b>${esc(z.domain)}</b></td><td class="c">${z.books}</td>
-   <td class="c">${dot(enc, z.error?z.error+' topics failed':full?'complete':(z.topic-z.done)+' topics missing')}</td>
-   <td class="c">${z.done} / ${z.topic}</td>
-   <td class="c">${z.new_books?dot('y',z.new_books+' new books since the encyclopedia was made')+' '+z.new_books:dot('g','no new books')}</td>
-   <td class="c">${z.code_failures?dot('y',z.code_failures+' examples do not run')+' '+z.code_failures+' failing':dot('g','all tested examples run')}</td>
-   <td><button class="lnk" onclick="showFile('k_status','${esc(z.domain)}')">index</button></td></tr>`;}
- $('dom').innerHTML=h;
- $('recs').innerHTML=s.next_steps.map(r=>`<div class="rec ${r.step=='!'?'warn':''}"><span class="k">${esc(r.step)}</span><span class="t">${esc(r.text)}</span>${r.action?`<button class="lnk" onclick="go('${r.action}')">go →</button>`:''}</div>`).join('');
-}
-function go(id){const a=$('act_'+id);if(a){a.scrollIntoView({behavior:'smooth',block:'center'});a.style.background='#fff7d6';setTimeout(()=>a.style.background='',2500);}}
-async function loadHist(){const h=await api('/api/history');
- $('hist').innerHTML='<tr><th>When</th><th>Job</th><th>Duration</th><th>Result</th><th></th></tr>'+h.map(r=>{
-  const res=r.result=='ok'?dot('g','ok')+' ok':r.result=='stopped'?dot('y','stopped')+' stopped':dot('r','failed')+' failed';
-  const d=r.duration_s>=3600?(r.duration_s/3600).toFixed(1)+' h':r.duration_s>=60?Math.round(r.duration_s/60)+' min':r.duration_s+' s';
-  return `<tr><td>${r.start.replace('T',' ').slice(5,16)}</td><td>${esc(r.name)}</td><td>${d}</td><td>${res}</td>
-  <td><button class="lnk" onclick="showLog('${r.log}','${esc(r.name)}')">output</button></td></tr>`}).join('');}
-async function showLog(id,n){$('mt').textContent=n;$('mb').textContent=await api('/api/log?id='+encodeURIComponent(id));$('mod').style.display='flex';}
-async function showFile(a,dom){const o=dom||($('p_'+a+'_domain')||{}).value||'';$('mt').textContent=META.actions[a].name+(o?' · '+o:'');
- $('mb').textContent=await api('/api/file?action='+a+'&domain='+encodeURIComponent(o));$('mod').style.display='flex';}
-function closeM(){$('mod').style.display='none'}
-function openSet(){const s=ST.settings;$('s_url').value=s.JAN_API_URL;$('s_model').value=s.JAN_MODEL;$('s_dock').value=s.KNOWLEDGE_CODE_DOCKER=='1'?'1':'0';$('s_rag').value=s.RAG_AUTO_INGEST=='0'?'0':'1';$('s_db').value=s.RAG_DB_PATH||'';$('s_model_rag').value=s.RAG_MODEL_NAME||'';$('s_dtype').value=s.RAG_DTYPE||'';$('s_dev').value=s.RAG_DEVICE=='dml'?'dml':'cpu';$('s_pdf').value=s.PDF_ENGINE=='docling'?'docling':'standard';
- const I={yes:'✅',slow:'🟡',no:'❌',on:'🟢'};const hw=(META.hw||[]).filter(o=>o.id=='embed_gpu'||o.id=='docling');
- $('s_hw').innerHTML=hw.length?'<b>This computer (hardware check):</b><br>'+hw.map(o=>`${I[o.verdict]||''} ${esc(o.name)} – ${esc(o.why)}`).join('<br>'):'Run step 8 → “What can this computer run?” to see what the GPU / Docling options can do here.';
- $('setm').style.display='flex'}
-async function saveSet(){await api('/api/settings',{JAN_API_URL:$('s_url').value,JAN_MODEL:$('s_model').value,KNOWLEDGE_CODE_DOCKER:$('s_dock').value,RAG_AUTO_INGEST:$('s_rag').value,RAG_DB_PATH:$('s_db').value,RAG_MODEL_NAME:$('s_model_rag').value,RAG_DTYPE:$('s_dtype').value,RAG_DEVICE:$('s_dev').value,PDF_ENGINE:$('s_pdf').value});$('setm').style.display='none';refresh(1)}
-
-/* ---------- duplicates review ---------- */
-let DUP={plan:[],check:[]}, DIRTY=false;
-async function openDup(){DUP=await api('/api/dup');DIRTY=false;$('dupm').style.display='flex';dupListView();}
-function dupClose(){if(DIRTY&&!confirm('You have unsaved decisions. Close without saving?'))return;$('dupm').style.display='none';refresh(1);}
-const kindPill=k=>k=='duplicate'?'<span class="pill pg">same book</span>':k&&k.startsWith('other')?'<span class="pill py">other edition / partly same</span>':'<span class="pill py">'+esc(k||'manual')+'</span>';
-function dupListView(){
- $('dupback').style.display='none';$('dupt').textContent='Review duplicates – approve each pair';
- const P=DUP.plan, open=P.filter(x=>x.exists), moved=P.length-open.length;
- let h=`<p class="intro">🔴 red = goes to _duplicates · 🟢 green = stays. <b>Compare</b> shows both books. Nothing moves until “Apply approved duplicates”.</p>`;
- if(P.length&&!open.length)h+=`<p class="note">All ${P.length} pairs of this plan were already moved. Run <b>Find duplicates</b> (step 2) for a domain to get a new plan.</p>`;
- else if(moved)h+=`<p class="sub" style="margin:0 0 8px">${moved} pairs already moved – <label><input type="checkbox" id="showmoved" ${window.SHOWMOVED?'checked':''} onchange="window.SHOWMOVED=this.checked;dupListView()"> show them</label></p>`;
- h+=`<table class="dp"><tr><th style="width:70px">Approve</th><th>Goes to _duplicates</th><th>Stays in Documents</th><th style="width:80px">Similarity</th><th style="width:170px">Type</th><th style="width:150px"></th></tr>`;
- P.forEach((it,i)=>{if(!it.exists&&!window.SHOWMOVED&&open.length)return;h+=`<tr class="${it.exists?'':'done'}"><td><input type="checkbox" ${it.approved?'checked':''} ${it.exists?'':'disabled'} onchange="DUP.plan[${i}].approved=this.checked;DIRTY=true;dupBar()"></td>
-  <td style="color:#b42318;word-break:break-all">${esc(it.drop)}${it.exists?'':' <i>(already moved)</i>'}</td>
-  <td style="color:#067647;word-break:break-all">${esc(it.keep)}${it.keep_exists===false?' <span class="pill pred">missing!</span>':''}</td>
-  <td>${Math.round((it.similarity||0)*100)}%</td><td>${kindPill(it.kind)}</td>
-  <td>${it.exists?`<button class="mini" onclick="dupCompare('p',${i})">Compare</button> <button class="mini" onclick="dupSwap(${i})">Swap</button>`:''}</td></tr>`;});
- if(!P.length)h+=`<tr><td colspan="6" class="sub">No plan yet – run “Find duplicates” first.</td></tr>`;
- h+='</table>';
- if(DUP.check.length){h+=`<h3 style="font-size:14px;margin:18px 0 4px">To check manually – similar content, different titles (not in the plan)</h3>
-  <table class="dp"><tr><th>Book A</th><th>Book B</th><th style="width:80px">Similarity</th><th style="width:220px"></th></tr>`;
-  DUP.check.forEach((c,i)=>{h+=`<tr><td style="word-break:break-all">${esc(c.a)}</td><td style="word-break:break-all">${esc(c.b)}</td><td>${Math.round(c.similarity*100)}%</td>
-   <td><button class="mini" onclick="dupCompare('c',${i})">Compare</button></td></tr>`;});
-  h+='</table>';}
- $('dupbody').innerHTML=h;dupBar();}
-function dupBar(){const P=DUP.plan.filter(x=>x.exists);const a=P.filter(x=>x.approved).length;
- $('dupbar').innerHTML=`<span style="flex:1">${a} of ${P.length} open pairs approved</span>
-  <button class="run sec" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>{if(x.exists)x.approved=true});DIRTY=true;dupListView()">Approve all</button>
-  <button class="run sec" ${P.length?'':'disabled'} onclick="DUP.plan.forEach(x=>x.approved=false);DIRTY=true;dupListView()">Reject all</button>
-  <button class="run" ${P.length?'':'disabled'} onclick="dupSave()">Save decisions</button>`;}
-function dupSwap(i){const it=DUP.plan[i];[it.drop,it.keep]=[it.keep,it.drop];it.kind=(it.kind||'')+'';DIRTY=true;
- it.exists=true;dupListView();}
-async function dupSave(){try{const r=await api('/api/dup',{plan:DUP.plan.filter(x=>x.exists)});DIRTY=false;
- alert(`Saved. ${r.approved} pairs approved.\nNext: “Apply approved duplicates” in step 2.`);DUP=await api('/api/dup');dupListView();}catch(e){alert(e.message)}}
-async function dupCompare(src,i){
- const it=src=='p'?DUP.plan[i]:DUP.check[i];
- const A=src=='p'?it.drop:it.a, B=src=='p'?it.keep:it.b;
- $('dupback').style.display='';$('dupt').textContent='Compare side by side';
- $('dupbody').innerHTML='<p class="sub">Loading both books…</p>';
- const [a,b]=await Promise.all([api('/api/books?rel='+encodeURIComponent(A)),api('/api/books?rel='+encodeURIComponent(B))]);
- const card=(k,role)=>!k.exists?`<div class="bk"><h3>${esc(k.rel)}</h3><p>File not found.</p></div>`:
-  `<div class="bk ${role}"><h3>${role=='keep'?'🟢 STAYS':role=='drop'?'🔴 GOES':'📘'} · ${esc(k.file_name)}</h3>
-   <div class="meta">Folder: <b>${esc(k.folder)}</b> · ${k.mb} MB · ${k.words.toLocaleString()} words · ${k.code_blocks} code blocks · year: <b>${esc(k.year)}</b> · edition: <b>${esc(k.edition)}</b></div>
-   <b style="font-size:13px">Headings</b><ul>${k.headings.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul>
-   <b style="font-size:13px">Beginning of the text</b><pre>${esc(k.start)}</pre>
-   <b style="font-size:13px">Middle of the book</b><pre>${esc(k.middle)}</pre></div>`;
- const sim=Math.round((it.similarity||0)*100);
- $('dupbody').innerHTML=`<p class="sub" style="margin:0 0 8px">Content similarity: <b>${sim}%</b>. Compare size, year, edition, headings and the middle of the book – the beginning often differs (cover, preface) even for the same book.</p>
-  <div class="cmp">${card(a,src=='p'?'drop':'')}${card(b,src=='p'?'keep':'')}</div>`;
- if(src=='p'){
-  $('dupbar').innerHTML=`<span style="flex:1"></span>
-   <button class="run" onclick="DUP.plan[${i}].approved=true;DIRTY=true;dupListView()">✓ Approve (red goes, green stays)</button>
-   <button class="run sec" onclick="dupSwap(${i});DUP.plan[${i}].approved=true;dupListView()">⇄ Keep the red one instead</button>
-   <button class="run sec" onclick="DUP.plan[${i}].approved=false;DIRTY=true;dupListView()">✗ Not a duplicate – keep both</button>`;
- }else{
-  $('dupbar').innerHTML=`<span style="flex:1">Same book? Choose which copy stays:</span>
-   <button class="run sec" onclick="dupAdd('${esc(B)}','${esc(A)}',${it.similarity})">Keep left (A)</button>
-   <button class="run sec" onclick="dupAdd('${esc(A)}','${esc(B)}',${it.similarity})">Keep right (B)</button>
-   <button class="run sec" onclick="dupListView()">Different books – keep both</button>`;}
-}
-function dupAdd(drop,keep,sim){DUP.plan.push({drop:drop,keep:keep,similarity:sim,kind:'manual',approved:true,exists:true,keep_exists:true});
- DUP.check=DUP.check.filter(c=>!((c.a==drop&&c.b==keep)||(c.a==keep&&c.b==drop)));DIRTY=true;dupListView();}
-(async()=>{await build();await refresh();loadHist();poll();setInterval(()=>refresh(),60000);})();
-</script></body></html>"""
+def page() -> str:
+    """The app (templates/app.html): Overview · Library · Jobs · Knowledge · Quality · Search test · Settings."""
+    return (APP / "templates" / "app.html").read_text(encoding="utf-8")
 
 
 def open_window(url: str) -> None:
@@ -1333,6 +1121,9 @@ def main():
         pass
     finally:
         JOB.stop()
+        with contextlib.suppress(Exception):
+            if _SEARCH["rag"]:
+                _SEARCH["rag"].close()
 
 
 if __name__ == "__main__":

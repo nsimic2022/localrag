@@ -20,6 +20,7 @@ Used by books_mcp_server.py:
 
 from __future__ import annotations
 
+import config  # noqa: F401  – settings.json + bundled tools (MCP\\runtime) → environment, before anything reads it
 import ast
 import re
 import textwrap

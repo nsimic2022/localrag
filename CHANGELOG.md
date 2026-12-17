@@ -5,6 +5,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **New app look** (dark/light, three text sizes): Overview (numbers, clickable pipeline, next step, health), Library, Jobs, Knowledge (per-area Destileria cards with review/approve/undo/mind map/cards), Quality (charts from `evaluate.py`), Search test (book, page, passage), Settings. Explanations behind *i* buttons instead of text on screen.
+- **Every setting in the GUI** (`config.py`, `settings_api.py`): ~80 settings in tabs, validated, stored in `settings.json` (relative paths); LLM profiles with model list and connection test; keys encrypted with DPAPI in `secrets.dat`; `setx` values and the old `panel_settings.json` are taken over.
+- **Everything in one folder** (`components.py`, `Setup_LocalRAG.bat`): Python (uv), packages, Node.js LTS, Node packages (offline cache), Tesseract with language data downloaded into `MCP\runtime`; status and download buttons in Settings → Components.
+- **Chat apps in one click** (`clients.py`, `mcp_launch.py`): Jan and Claude Desktop written with backup, Cherry Studio via JSON import; entries hold no keys or settings.
+### Changed
+- mcp-local-rag is pinned to 0.23.5 everywhere (works offline from the folder's cache).
+- Qwen's "thinking off" field is a per-LLM option (OpenAI and similar servers refuse it).
 - **Jan MCP settings move along:** *Prepare for moving* saves Jan's `mcp_config.json` without keys; *Make Jan MCP settings for this computer* / *Write the Jan MCP settings* (`move_pc.py --jan-config / --jan-write`) rebuild it with this computer's Python, Node.js and folders, keep your other servers and tuned search settings, back up Jan's file first; *Check this computer* reports Jan servers with old paths.
 - **Hardware check** (`app/hardware.py`, panel step 8): CPU, RAM, graphics cards and VRAM, disk, Python → per option ✅/🟡/❌/🟢 with how to switch it on; verdicts shown in ⚙ Settings.
 - **Docling PDF engine** (optional): `PDF_ENGINE=docling` or *Re-convert one book* (`--reconvert`, old Markdown moved to `MCP\Backup\reconvert`); install button gated by the hardware check; falls back to the standard engine.

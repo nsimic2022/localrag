@@ -48,33 +48,14 @@ flowchart LR
 
 ## Quick start (Windows)
 
-**Requirements:** Windows 10/11, 16 GB RAM (32 GB recommended), about 60 GB free disk, [Python 3.10+](https://www.python.org/downloads/), [Node.js 18+](https://nodejs.org) and [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki). [Docker Desktop](https://www.docker.com/products/docker-desktop/) is optional (sandboxed code tests), and so is an OpenAI-compatible LLM server.
+1. Put the project in a folder, e.g. `C:\LocalRAG` (the MCP folder).
+2. Double-click **`Setup_LocalRAG.bat`**. It downloads Python, Node.js, Tesseract and all packages into
+   `MCP\runtime\` – nothing is installed into Windows, so the whole folder can later be copied to another computer.
+3. Start **LocalRAG** (shortcut). In ⚙ Settings → **LLM** add your LLM server (address, model, key) and press
+   *Test connection*; in ⚙ Settings → **Chat apps** connect Jan, Claude Desktop or Cherry Studio.
+4. Drop books into `Input_Books\<area>\` and follow **Overview → Next step**.
 
-```powershell
-git clone https://github.com/nsimic2022/localrag.git C:\LocalRAG
-cd C:\LocalRAG
-powershell -ExecutionPolicy Bypass -File .\app\install.ps1 -LlmUrl http://127.0.0.1:1337/v1/chat/completions
-```
-
-The installer:
-- creates the data folders and installs the Python packages;
-- checks Tesseract, Node.js and Docker;
-- puts a **LocalRAG** shortcut in the project folder and on the Desktop;
-- prints the exact MCP settings for Jan.
-
-It deletes nothing and is safe to run again.
-
-Then:
-
-1. Panel step 1 → **Add a knowledge area** (e.g. *Medicine*; the LLM can draft a profile for it), then put the books into `Input_Books\<area>\`.
-2. Double-click **LocalRAG** (if it is missing: `app\Make_Shortcut.bat`). The control panel opens in its own window.
-3. Follow **Next steps** in the panel: *Convert new books*, then *Find duplicates*, then *Build the RAG database*, then *Write the encyclopedia* or *Destileria*.
-
-The panel shows what to run next, and each button explains what it does, when to use it, why, and how long it takes. One job runs at a time, and every job's full output is saved in `Logs\`.
-
-### Linux / macOS
-
-All scripts are plain Python and the panel is standard-library only. On Linux run `python3 app/MCP_Panel.py` (CI tests run on Linux and Windows). The installer, the shortcut and the GPU option are Windows-only. macOS is untested; reports are welcome.
+Every option is in ⚙ Settings (stored in `settings.json`, keys encrypted in `secrets.dat`). Details: [GUIDE.md](GUIDE.md) chapter 20.
 
 ## Using it from an assistant (MCP)
 
